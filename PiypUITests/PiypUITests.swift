@@ -107,7 +107,8 @@ final class PiypUITests: XCTestCase {
         disconnect.tap()
         let confirmation = app.buttons.matching(identifier: "Déconnecter")
         XCTAssertTrue(app.staticTexts["Déconnecter ce stockage ?"].waitForExistence(timeout: 10))
-        confirmation.element(boundBy: confirmation.count - 1).tap()
+        // The one behind the confirmation cannot be tapped.
+        try XCTUnwrap(confirmation.allElementsBoundByIndex.first(where: \.isHittable)).tap()
         XCTAssertTrue(app.buttons["Connecter un stockage"].waitForExistence(timeout: 15))
     }
 
