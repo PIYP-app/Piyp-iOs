@@ -88,6 +88,8 @@ final class PiypUITests: XCTestCase {
         XCTAssertTrue(text(containing: "Private/Piyp").exists)
         capture("10-connecte")
         deleteAndRestoreAPhoto()
+        verifyCopiesButKeepThePhotos()
+        scroll(to: move)
         move.tap()
         let name = app.textFields["Nom"]
         XCTAssertTrue(name.waitForExistence(timeout: 15))
@@ -144,6 +146,36 @@ final class PiypUITests: XCTestCase {
         restore.tap()
         XCTAssertTrue(app.staticTexts["Corbeille vide"].waitForExistence(timeout: 60))
         app.navigationBars["Corbeille"].buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Sauvegarde"].waitForExistence(timeout: 15))
+    }
+
+    /// Goes as far as the confirmation of iOS, and refuses: the next tests need the photos.
+    private func verifyCopiesButKeepThePhotos() {
+        for _ in 0..<6 { app.swipeDown() }
+        app.buttons["Sauvegarder maintenant"].tap()
+        XCTAssertTrue(app.staticTexts["Tout est sauvegardé"].waitForExistence(timeout: 240))
+        let link = app.buttons["Libérer de l'espace sur l'iPhone"]
+        scroll(to: link)
+        link.tap()
+        let verify = app.buttons["Vérifier les copies"]
+        XCTAssertTrue(verify.waitForExistence(timeout: 30))
+        verify.tap()
+        let delete = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Effacer de l'iPhone")).firstMatch
+        XCTAssertTrue(delete.waitForExistence(timeout: 240))
+        capture("14-liberer")
+        delete.tap()
+
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let refusal = NSPredicate(format: "NOT label IN %@", ["Delete", "Supprimer"])
+        let buttons = [app.alerts, springboard.alerts].map { $0.buttons.matching(refusal).firstMatch }
+        let deadline = Date.now.addingTimeInterval(60)
+        while !buttons.contains(where: \.exists), Date.now < deadline { RunLoop.current.run(until: .now + 0.5) }
+        capture("15-confirmation")
+        guard let button = buttons.first(where: \.exists) else { return XCTFail("iOS did not ask") }
+        button.tap()
+        XCTAssertTrue(button.waitForNonExistence(timeout: 15))
+        XCTAssertTrue(delete.waitForExistence(timeout: 15))
+        app.navigationBars["Libérer de l'espace"].buttons.firstMatch.tap()
         XCTAssertTrue(app.navigationBars["Sauvegarde"].waitForExistence(timeout: 15))
     }
 

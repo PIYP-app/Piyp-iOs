@@ -22,8 +22,11 @@ enum BackupScheduler {
     private static let nightlyIdentifier = "app.piyp.ios.backup.nightly"
     private static let backupIdentifier = "app.piyp.ios.backup.manual"
     private static let thumbnailsIdentifier = "app.piyp.ios.thumbnails.manual"
+    private static let verificationIdentifier = "app.piyp.ios.verification.manual"
 
-    static func registerTasks(backup: BackupEngine, remote: RemoteLibrary, settings: BackupSettings) {
+    static func registerTasks(
+        backup: BackupEngine, remote: RemoteLibrary, space: SpaceSaver, settings: BackupSettings
+    ) {
         register(nightlyIdentifier) { task in
             var works: [any BackgroundWork] = []
             if settings.backsUpAtNight { works.append(backup) }
@@ -32,6 +35,7 @@ enum BackupScheduler {
         }
         register(backupIdentifier) { follow(backup, with: $0) }
         register(thumbnailsIdentifier) { follow(remote, with: $0) }
+        register(verificationIdentifier) { follow(space, with: $0) }
     }
 
     /// Starts now. iOS then lets the work continue after the person leaves the app, with its
@@ -42,6 +46,10 @@ enum BackupScheduler {
 
     static func startThumbnails(_ remote: RemoteLibrary) {
         start(remote, identifier: thumbnailsIdentifier, title: "Préparation des miniatures")
+    }
+
+    static func startVerification(_ space: SpaceSaver) {
+        start(space, identifier: verificationIdentifier, title: "Vérification des copies")
     }
 
     /// Asks iOS for a run while the iPhone charges. The system picks the time, usually at night.

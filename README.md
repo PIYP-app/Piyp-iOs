@@ -14,6 +14,7 @@ The app is written in Swift and has no external dependency. It follows the
   Only their thumbnail is read. The original is downloaded when you open it.
 - **Trash**: a photo deleted from the server goes to the trash of Piyp, on that server. You can restore it,
   or delete it for good.
+- **Free space**: removes from the iPhone the photos whose copy on the server has been read back and compared.
 - **Places**: photos with a location, on a map.
 - **With or without the photos of the iPhone**: the app works with the storage alone. It only asks for
   access to the photo library when you tap *Afficher les photos de cet iPhone*.
@@ -65,6 +66,21 @@ WebDAV is not available with
 - A photo deleted from the iPhone stays on the server, unless you choose to delete it from both.
 - A photo of the iPhone that is already in an added folder, byte for byte, is not sent again. Its only
   remote copy is then in that folder: do not empty it.
+
+## How space is freed on the iPhone
+
+*Sauvegarde > Libérer de l'espace sur l'iPhone* works in two steps, and only when you ask for it:
+
+1. **Verify**: for each saved photo, Piyp exports the original again, downloads its copy and compares their
+   SHA-256. This uses as much data as the photos weigh. You can stop at any time and keep what is verified.
+2. **Delete**: Piyp checks that the copies are still in place, then iOS asks you to confirm. The photos stay
+   30 days in *Recently Deleted*. Only emptying it in Apple's Photos app gives the space back sooner.
+
+What stays on the iPhone: the last month (you can change that), favourites, bursts (the backup only sends one
+photo of a burst), photos changed since their backup, and those whose copy is missing or different.
+
+With iCloud Photos turned on, a photo deleted from the iPhone also disappears from iCloud and from your other
+devices. That is how iOS works, and no app can avoid it.
 
 ## How deletion works
 

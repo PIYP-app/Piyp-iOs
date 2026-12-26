@@ -19,6 +19,9 @@ struct BackupView: View {
                     if library.access == .granted {
                         statusSection
                         failuresSection
+                        Section {
+                            NavigationLink("Libérer de l'espace sur l'iPhone") { FreeSpaceView() }
+                        }
                     } else {
                         accessSection
                     }

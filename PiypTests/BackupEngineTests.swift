@@ -26,6 +26,7 @@ private actor MemoryStore: RemoteStore {
     var originals: [String] { files.keys.filter { $0.hasPrefix("Piyp/") && !$0.hasPrefix("Piyp/_") } }
 
     func place(_ data: Data, at path: String) { files[path] = data }
+    func lose(_ path: String) { files[path] = nil }
 
     private func key(_ path: RemotePath) -> String {
         ((path.base == .backup ? backupFolder : []) + path.components).joined(separator: "/")
@@ -93,6 +94,13 @@ private actor MemoryStore: RemoteStore {
         downloadCount += 1
         try read(path, range: nil).write(to: destination)
     }
+}
+
+/// Answers the confirmation of iOS.
+@MainActor
+private final class Person {
+    var refuses = true
+    var deleted: [[String]] = []
 }
 
 /// Runs the engine on the photo library of the simulator, filled by `Scripts/make-sample-photos.swift`.
@@ -302,6 +310,65 @@ struct BackupEngineTests {
         #expect(remote.trash.isEmpty)
         #expect(await store.files.keys.allSatisfy { !$0.hasPrefix("Piyp/_trash/") })
         #expect(await store.originals.count == engine.backedUp.count)
+    }
+
+    /// Everything but the deletion itself, which iOS only does once the person has agreed.
+    @Test func freesOnlyThePhotosWhoseCopyIsIdentical() async throws {
+        let store = MemoryStore()
+        let engine = makeEngine(store)
+        engine.start()
+        await engine.waitUntilFinished()
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let remote = RemoteLibrary(
+            directory: folder.appending(path: "support"), cacheDirectory: folder.appending(path: "cache"),
+            makeStore: { store })
+        await remote.refresh()
+
+        let person = Person()
+        let space = SpaceSaver(backup: engine, remote: remote, makeStore: { store }) { assets in
+            if person.refuses { throw PHPhotosError(.userCancelled) }
+            person.deleted.append(assets.map(\.localIdentifier))
+        }
+        space.keptPeriod = .nothing
+        await space.findCandidates()
+        let count = space.candidateCount
+        try #require(count > 3)
+        #expect(space.readyCount == 0)
+        await space.deleteVerified()
+        #expect(person.deleted.isEmpty)
+
+        // One copy with another content of the same size, and one that is gone.
+        let copies = remote.photos.filter { $0.files.count == 1 }
+        try #require(copies.count > 3)
+        let (damaged, missing, lateLoss) = (copies[0], copies[1], copies[2])
+        func path(_ photo: RemotePhoto) -> String { "Piyp/" + photo.files[0].path.components.joined(separator: "/") }
+        var data = try #require(await store.files[path(damaged)])
+        data[data.count / 2] ^= 1
+        await store.place(data, at: path(damaged))
+        await store.lose(path(missing))
+
+        space.start()
+        await space.waitUntilFinished()
+        #expect(space.isSuccessful)
+        #expect(space.message == nil)
+        #expect(Set(space.failures.map(\.id)) == [damaged.id, missing.id])
+        #expect(space.readyCount == count - 2)
+        #expect(space.readySize > 0)
+        // The next backup sends it again.
+        #expect(engine.backedUp[missing.id] == nil)
+
+        await space.deleteVerified()
+        #expect(space.freed == nil && space.message == nil)
+        #expect(space.readyCount == count - 2)
+
+        // Lost between the verification and the deletion.
+        await store.lose(path(lateLoss))
+        person.refuses = false
+        await space.deleteVerified()
+        #expect(person.deleted.count == 1)
+        #expect(person.deleted.first?.count == count - 3)
+        #expect(Set(person.deleted.first ?? []).isDisjoint(with: [damaged.id, missing.id, lateLoss.id]))
+        #expect(space.freed?.count == count - 3)
     }
 
     /// One second of a grey picture, 320 by 240.

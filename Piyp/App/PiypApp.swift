@@ -9,7 +9,8 @@ struct PiypApp: App {
         let model = AppModel()
         _model = State(initialValue: model)
         // iOS only accepts background task handlers registered before the end of launch.
-        BackupScheduler.registerTasks(backup: model.backup, remote: model.remote, settings: model.settings)
+        BackupScheduler.registerTasks(
+            backup: model.backup, remote: model.remote, space: model.space, settings: model.settings)
     }
 
     var body: some Scene {
@@ -19,6 +20,7 @@ struct PiypApp: App {
                 .environment(model.remote)
                 .environment(model.settings)
                 .environment(model.backup)
+                .environment(model.space)
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
@@ -38,6 +40,7 @@ final class AppModel {
     let settings = BackupSettings()
     let remote: RemoteLibrary
     let backup: BackupEngine
+    let space: SpaceSaver
 
     init() {
         let settings = settings
@@ -54,5 +57,8 @@ final class AppModel {
             existingFiles: { try await remote.existingFiles() },
             makeStore: { settings.makeStore(allowsCellular: settings.allowsCellular) })
         remote.backup = backup
+        space = SpaceSaver(
+            backup: backup, remote: remote, allowsCellular: { settings.allowsCellular },
+            makeStore: { settings.makeStore(allowsCellular: settings.allowsCellular) })
     }
 }
