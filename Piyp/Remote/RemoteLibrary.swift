@@ -94,10 +94,13 @@ final class RemoteLibrary: BackgroundWork {
             await syncing.value
             if !rescans { return }
         }
-        let task = Task { await sync(rescans: rescans) }
+        let task = Task {
+            await sync(rescans: rescans)
+            // Before the task ends, so that those who wait for it never see it again.
+            syncing = nil
+        }
         syncing = task
         await task.value
-        syncing = nil
     }
 
     private func sync(rescans: Bool) async {
