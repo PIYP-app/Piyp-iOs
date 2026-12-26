@@ -44,12 +44,77 @@ final class PiypUITests: XCTestCase {
         XCTAssertTrue(app.tabBars.buttons["Lieux"].waitForExistence(timeout: 10))
     }
 
-    func testShowsPlaces() {
+    func testShowsPlaces() async throws {
         app.tabBars.buttons["Lieux"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["map"].firstMatch.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.maps["map"].waitForExistence(timeout: 60))
         // Leaves the thumbnails time to appear on the map.
-        _ = app.staticTexts["never"].waitForExistence(timeout: 5)
+        try await Task.sleep(for: .seconds(8))
         capture("4-lieux")
+    }
+
+    /// From the first connection to moving the working folder, on a server that holds one photo.
+    func testConnectsToAServer() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let url = environment["PIYP_WEBDAV_URL"] else { throw XCTSkip("Needs a WebDAV server over HTTPS") }
+        app.tabBars.buttons["Sauvegarde"].tap()
+        app.buttons["Connecter un stockage"].tap()
+        signIn(to: url, as: "piyp")
+
+        // The photos first, then the folder of Piyp, which is not created among them.
+        XCTAssertTrue(app.navigationBars["Choisir un dossier"].waitForExistence(timeout: 30))
+        app.cells.buttons["Private"].tap()
+        XCTAssertTrue(app.navigationBars["Private"].waitForExistence(timeout: 15))
+        capture("8-photos-en-ligne")
+        app.cells.buttons["Photos"].tap()
+        app.navigationBars["Photos"].buttons["Choisir"].tap()
+        let form = app.navigationBars["Dossier de travail"]
+        XCTAssertTrue(form.waitForExistence(timeout: 15))
+        XCTAssertTrue(text(containing: "Dossier : Private/Piyp").exists)
+        capture("9-dossier-de-travail")
+        form.buttons["Terminer"].tap()
+        XCTAssertTrue(form.waitForNonExistence(timeout: 30))
+
+        let move = app.buttons["Renommer ou déplacer ce dossier"]
+        scroll(to: move)
+        XCTAssertTrue(text(containing: "Private/Piyp").exists)
+        capture("10-connecte")
+        move.tap()
+        let name = app.textFields["Nom"]
+        XCTAssertTrue(name.waitForExistence(timeout: 15))
+        name.tap()
+        name.typeText(" 2")
+        form.buttons["Déplacer"].tap()
+        XCTAssertTrue(form.waitForNonExistence(timeout: 30))
+        XCTAssertTrue(text(containing: "Private/Piyp 2").waitForExistence(timeout: 15))
+
+        // Leaves the app as it was, for the tests that come next.
+        let disconnect = app.buttons["Déconnecter"]
+        scroll(to: disconnect)
+        disconnect.tap()
+        let confirmation = app.buttons.matching(identifier: "Déconnecter")
+        XCTAssertTrue(app.staticTexts["Déconnecter ce stockage ?"].waitForExistence(timeout: 10))
+        confirmation.element(boundBy: confirmation.count - 1).tap()
+        XCTAssertTrue(app.buttons["Connecter un stockage"].waitForExistence(timeout: 15))
+    }
+
+    private func signIn(to address: String, as username: String) {
+        let field = app.textFields["ID kDrive ou adresse https://"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText(address)
+        app.textFields["E-mail ou identifiant"].tap()
+        app.textFields["E-mail ou identifiant"].typeText(username)
+        app.secureTextFields.firstMatch.tap()
+        app.secureTextFields.firstMatch.typeText("secret")
+        app.buttons["Continuer"].tap()
+    }
+
+    private func text(containing part: String) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch
+    }
+
+    private func scroll(to element: XCUIElement) {
+        for _ in 0..<6 where !(element.exists && element.isHittable) { app.swipeUp() }
     }
 
     func testRefusesAnUnsafeServer() {
@@ -57,15 +122,7 @@ final class PiypUITests: XCTestCase {
         capture("5-sauvegarde")
         app.buttons["Connecter un stockage"].tap()
 
-        let address = app.textFields["ID kDrive ou adresse https://"]
-        XCTAssertTrue(address.waitForExistence(timeout: 10))
-        address.tap()
-        address.typeText("http://nas.local")
-        app.textFields["E-mail ou identifiant"].tap()
-        app.textFields["E-mail ou identifiant"].typeText("alex")
-        app.secureTextFields.firstMatch.tap()
-        app.secureTextFields.firstMatch.typeText("secret")
-        app.buttons["Continuer"].tap()
+        signIn(to: "http://nas.local", as: "alex")
         XCTAssertTrue(
             app.staticTexts["Entre l'ID de ton kDrive, ou une adresse qui commence par https://."]
                 .waitForExistence(timeout: 5))
