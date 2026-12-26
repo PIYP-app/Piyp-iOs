@@ -88,7 +88,7 @@ struct ConnectionView: View {
             FolderPicker(
                 folder: folder, store: connection.store(folder: []),
                 explanation: "Choisis le dossier qui contient déjà tes photos. Piyp les affiche sans rien y changer.",
-                step: { .photos($0) }
+                step: { Step.photos($0) }
             ) {
                 photosFolder = folder
                 path.append(.workFolder)
@@ -109,7 +109,7 @@ struct ConnectionView: View {
             FolderPicker(
                 folder: folder, store: connection.store(folder: []),
                 explanation: "Piyp créera son dossier de travail à l'intérieur de celui que tu choisis.",
-                step: { .parent($0) }
+                step: { Step.parent($0) }
             ) {
                 workFolder.parent = folder
                 path.removeAll { if case .parent = $0 { true } else { false } }
