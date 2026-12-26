@@ -36,6 +36,9 @@ jobs:
         run: swift test --package-path PiypCore
         env:
           PIYP_WEBDAV_URL: http://127.0.0.1:8088/
+      - name: Show the log of the WebDAV server
+        if: failure()
+        run: tail -n 100 "$RUNNER_TEMP/dav.log"
 
   app:
     name: App
@@ -68,6 +71,9 @@ jobs:
           "$RUNNER_TEMP/dav/bin/pip" install --quiet wsgidav cheroot
           mkdir -p "$RUNNER_TEMP/files/Private/Photos"
           cp build/samples/IMG_0001.JPG "$RUNNER_TEMP/files/Private/Photos/IMG_20200102_100000.jpg"
+          # Another size makes it another photo, which is only on the server.
+          sips --resampleHeight 800 build/samples/IMG_0001.JPG \
+            --out "$RUNNER_TEMP/files/Private/Photos/IMG_20261225_103000.jpg"
           openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=localhost \
             -addext subjectAltName=DNS:localhost -addext extendedKeyUsage=serverAuth \
             -keyout "$RUNNER_TEMP/key.pem" -out "$RUNNER_TEMP/cert.pem"
@@ -96,6 +102,9 @@ jobs:
               -resultBundlePath build/$tests.xcresult || status=$?
           done
           exit $status
+      - name: Show the log of the WebDAV server
+        if: failure()
+        run: tail -n 100 "$RUNNER_TEMP/dav.log"
       - name: Export screenshots
         if: always() && steps.test.outcome != 'skipped'
         run: xcrun xcresulttool export attachments --path build/PiypUITests.xcresult --output-path build/screenshots

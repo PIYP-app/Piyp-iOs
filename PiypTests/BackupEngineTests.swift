@@ -23,7 +23,7 @@ private actor MemoryStore: RemoteStore {
     }
 
     /// Paths of the originals, without the index.
-    var originals: [String] { files.keys.filter { $0.hasPrefix("Piyp/") && !$0.hasPrefix("Piyp/_index/") } }
+    var originals: [String] { files.keys.filter { $0.hasPrefix("Piyp/") && !$0.hasPrefix("Piyp/_") } }
 
     func place(_ data: Data, at path: String) { files[path] = data }
 
@@ -64,6 +64,28 @@ private actor MemoryStore: RemoteStore {
     }
 
     func supportsPartialReads(of path: RemotePath) -> Bool { true }
+
+    func entry(at path: RemotePath) -> RemoteEntry? {
+        let parent = path.components.dropLast()
+        return contents(of: path.base == .backup ? .backup(Array(parent)) : .server(Array(parent)))
+            .first { $0.name == path.name }
+    }
+
+    func move(_ source: RemotePath, to destination: RemotePath) throws {
+        if let error = moveError { throw error }
+        guard let data = files[key(source)] else { throw RemoteStoreError.server(status: 404) }
+        guard files[key(destination)] == nil else { throw RemoteStoreError.fileExists(name: destination.name) }
+        files[key(source)] = nil
+        files[key(destination)] = data
+    }
+
+    func remove(_ path: RemotePath) throws {
+        guard path.isInTrash else { throw RemoteStoreError.accessDenied }
+        files = files.filter { $0.key != key(path) && !$0.key.hasPrefix(key(path) + "/") }
+    }
+
+    private var moveError: RemoteStoreError?
+    func failMoves(with error: RemoteStoreError?) { moveError = error }
 
     private(set) var downloadCount = 0
 
@@ -228,6 +250,58 @@ struct BackupEngineTests {
 
         await remote.refresh()
         #expect(remote.photos.count == assets.count + 1)
+    }
+
+    /// A photo saved from this iPhone, then one that another app put on the server.
+    @Test func deletesFromTheServerAndRestores() async throws {
+        let store = MemoryStore()
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let sample = try #require(PHAsset.fetchAssets(with: .image, options: PhotoTimeline.fetchOptions).firstObject)
+        let copy = try await AssetExporter.exportCurrentVersion(of: sample, to: folder)
+        let engine = makeEngine(store)
+        engine.start()
+        await engine.waitUntilFinished()
+        // Added after the backup, which would otherwise recognise it.
+        await store.place(try Data(contentsOf: copy), at: "Photos/a.\(copy.pathExtension)")
+
+        let remote = RemoteLibrary(
+            directory: folder.appending(path: "support"), cacheDirectory: folder.appending(path: "cache"),
+            sourceFolders: { [.server(["Photos"])] }, makeStore: { store })
+        remote.backup = engine
+        await remote.refresh()
+        let before = await store.files
+        let all = remote.photos
+        let saved = try #require(all.first { $0.id == sample.localIdentifier })
+        let existing = try #require(all.first { $0.isExisting })
+
+        await store.failMoves(with: .accessDenied)
+        await #expect(throws: RemoteStoreError.accessDenied) { try await remote.delete(existing) }
+        #expect(remote.photos.contains { $0.id == existing.id })
+        await store.failMoves(with: nil)
+
+        try await remote.delete(saved)
+        try await remote.delete(existing)
+        #expect(remote.photos.count == all.count - 2)
+        // The photo is still on this iPhone, and must not look safe any more.
+        #expect(engine.backedUp[saved.id] == nil)
+        await remote.refresh(rescans: true)
+        #expect(remote.photos.count == all.count - 2)
+
+        try await remote.loadTrash()
+        #expect(remote.trash.map(\.photo.id) == [existing.id, saved.id])
+        #expect(remote.trash.last?.thumbnail != nil)
+        for item in remote.trash { try await remote.restore(item) }
+        #expect(Set(remote.photos.map(\.id)) == Set(all.map(\.id)))
+        #expect(await remote.thumbnail(for: saved) != nil)
+        let after = await store.files
+        for (path, data) in before { #expect(after[path] == data) }
+
+        try await remote.delete(saved)
+        try await remote.loadTrash()
+        try await remote.deleteForGood(try #require(remote.trash.first))
+        #expect(remote.trash.isEmpty)
+        #expect(await store.files.keys.allSatisfy { !$0.hasPrefix("Piyp/_trash/") })
+        #expect(await store.originals.count == engine.backedUp.count)
     }
 
     /// One second of a grey picture, 320 by 240.

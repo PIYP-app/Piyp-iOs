@@ -53,5 +53,6 @@ final class AppModel {
             options: { settings.options },
             existingFiles: { try await remote.existingFiles() },
             makeStore: { settings.makeStore(allowsCellular: settings.allowsCellular) })
+        remote.backup = backup
     }
 }

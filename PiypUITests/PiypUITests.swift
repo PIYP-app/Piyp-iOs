@@ -56,7 +56,8 @@ final class PiypUITests: XCTestCase {
         capture("4-lieux")
     }
 
-    /// From the first connection to moving the working folder, on a server that holds one photo.
+    /// From the first connection to moving the working folder, on a server that holds two photos. One
+    /// of them is not on the iPhone: it goes to the trash and back.
     func testConnectsToAServer() throws {
         let environment = ProcessInfo.processInfo.environment
         guard let url = environment["PIYP_WEBDAV_URL"] else { throw XCTSkip("Needs a WebDAV server over HTTPS") }
@@ -86,6 +87,7 @@ final class PiypUITests: XCTestCase {
         scroll(to: move)
         XCTAssertTrue(text(containing: "Private/Piyp").exists)
         capture("10-connecte")
+        deleteAndRestoreAPhoto()
         move.tap()
         let name = app.textFields["Nom"]
         XCTAssertTrue(name.waitForExistence(timeout: 15))
@@ -110,6 +112,39 @@ final class PiypUITests: XCTestCase {
         // The one behind the confirmation cannot be tapped.
         try XCTUnwrap(confirmation.allElementsBoundByIndex.first(where: \.isHittable)).tap()
         XCTAssertTrue(app.buttons["Connecter un stockage"].waitForExistence(timeout: 15))
+    }
+
+    private func deleteAndRestoreAPhoto() {
+        app.tabBars.buttons["Photos"].tap()
+        let photo = app.cells.matching(NSPredicate(format: "value == %@", "Sur le stockage uniquement")).firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 30))
+        photo.tap()
+        let delete = app.buttons["Supprimer"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 15))
+        delete.tap()
+        let confirmation = app.buttons["Supprimer du stockage"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 15))
+        capture("12-supprimer")
+        confirmation.tap()
+        XCTAssertTrue(confirmation.waitForNonExistence(timeout: 15))
+        app.navigationBars.buttons.firstMatch.tap()
+
+        let backup = app.tabBars.buttons["Sauvegarde"]
+        XCTAssertTrue(backup.waitForExistence(timeout: 15))
+        backup.tap()
+        let trash = app.buttons["Corbeille"]
+        scroll(to: trash)
+        trash.tap()
+        let trashed = app.buttons["trashed-photo"].firstMatch
+        XCTAssertTrue(trashed.waitForExistence(timeout: 60))
+        capture("13-corbeille")
+        trashed.tap()
+        let restore = app.buttons["Restaurer"]
+        XCTAssertTrue(restore.waitForExistence(timeout: 15))
+        restore.tap()
+        XCTAssertTrue(app.staticTexts["Corbeille vide"].waitForExistence(timeout: 60))
+        app.navigationBars["Corbeille"].buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Sauvegarde"].waitForExistence(timeout: 15))
     }
 
     private func signIn(to address: String, as username: String) {

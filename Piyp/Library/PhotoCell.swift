@@ -101,6 +101,11 @@ final class PhotoCell: UICollectionViewCell {
         case .remote: backupBadge.image = Self.remoteSymbol
         case nil: backupBadge.image = nil
         }
+        accessibilityValue = switch backupBadge.image {
+        case nil: nil
+        case Self.remoteSymbol: "Sur le stockage uniquement"
+        default: "Sauvegardée"
+        }
     }
 
     private func prepare(for item: PhotoItem) {

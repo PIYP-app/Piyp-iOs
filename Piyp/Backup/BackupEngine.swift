@@ -112,6 +112,16 @@ final class BackupEngine: BackgroundWork {
         await loadHistory()
     }
 
+    /// To call before photos are deleted from the server. One that comes back on the iPhone is then
+    /// saved again, instead of being taken for a photo that is safe.
+    func forget(_ identifiers: [String], destination: String) async throws {
+        let ledger = try openLedger()
+        for identifier in identifiers {
+            try await ledger.forget(identifier, destination: destination)
+            backedUp[identifier] = nil
+        }
+    }
+
     func start() {
         guard run == nil else { return }
         status = .preparing

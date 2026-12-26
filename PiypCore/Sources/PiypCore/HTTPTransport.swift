@@ -45,6 +45,10 @@ public struct URLSessionTransport: HTTPTransport {
     private static func makeSession(allowsCellular: Bool) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.allowsExpensiveNetworkAccess = allowsCellular
+        // The app has its own caches. This one adds the conditions of a cached GET to the next requests
+        // for the same file, and a server may then refuse to delete it with 412.
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         // Counted between two packets, and a server may take a while to store a large video.
         configuration.timeoutIntervalForRequest = 300
         configuration.timeoutIntervalForResource = 24 * 60 * 60

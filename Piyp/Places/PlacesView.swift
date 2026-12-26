@@ -6,7 +6,9 @@ import SwiftUI
 struct PlacesView: View {
     struct Selection: Identifiable {
         let id = UUID()
-        let timeline: PhotoTimeline
+        let identifiers: [String]
+        var timeline: PhotoTimeline
+        var version = 0
         let title: String
     }
 
@@ -20,13 +22,23 @@ struct PlacesView: View {
             Task {
                 async let timeline = library.timeline.subset(withIdentifiers: identifiers)
                 async let title = Self.placeName(at: coordinate)
-                selection = await Selection(timeline: timeline, title: title ?? "Lieu")
+                selection = await Selection(identifiers: identifiers, timeline: timeline, title: title ?? "Lieu")
             }
         }
         .ignoresSafeArea()
+        .onChange(of: library.version) {
+            // A photo opened from the list may have been deleted.
+            guard let current = selection else { return }
+            Task {
+                let timeline = await library.timeline.subset(withIdentifiers: current.identifiers)
+                guard selection?.id == current.id else { return }
+                selection?.timeline = timeline
+                selection?.version += 1
+            }
+        }
         .sheet(item: $selection) { selection in
             NavigationStack {
-                PhotoGrid(timeline: selection.timeline, version: 0, backedUp: backup.backedUp, remote: remote)
+                PhotoGrid(timeline: selection.timeline, version: selection.version, backedUp: backup.backedUp, remote: remote)
                     .ignoresSafeArea()
                     .navigationTitle(selection.title)
                     .navigationBarTitleDisplayMode(.inline)

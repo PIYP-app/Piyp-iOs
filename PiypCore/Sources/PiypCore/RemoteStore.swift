@@ -39,6 +39,12 @@ public struct RemotePath: Codable, Sendable, Hashable {
     }
 
     public var name: String { components.last ?? "" }
+
+    /// Below the folder of the trash, and not that folder itself.
+    public var isInTrash: Bool {
+        base == .backup && components.count > 1 && components[0] == RemoteTrash.folderName
+            && !components.contains { ["", ".", ".."].contains($0) }
+    }
 }
 
 public struct RemoteEntry: Sendable, Hashable {
@@ -88,6 +94,17 @@ public protocol RemoteStore: Sendable {
     /// download it again for each piece.
     func supportsPartialReads(of path: RemotePath) async throws -> Bool
 
+    /// Nil when there is nothing at this path.
+    func entry(at path: RemotePath) async throws -> RemoteEntry?
+
+    /// Moves a file on the server itself, and creates the folders on the way. Never replaces
+    /// another file. Calling it again after a move that worked does nothing.
+    func move(_ source: RemotePath, to destination: RemotePath) async throws
+
+    /// Deletes a file or a folder of the trash, and refuses any other path. Succeeds when there is
+    /// nothing left to delete.
+    func remove(_ path: RemotePath) async throws
+
     /// Downloads a file to disk. `destination` must not exist yet.
     func download(_ path: RemotePath, to destination: URL) async throws
 }
@@ -99,6 +116,8 @@ public enum RemoteStoreError: Error, Equatable {
     case emptyFile
     case notWebDAV
     case folderInUse
+    case fileExists(name: String)
+    case missingFile
     case verificationFailed(name: String)
     case server(status: Int)
 
@@ -106,7 +125,7 @@ public enum RemoteStoreError: Error, Equatable {
     public var stopsBackup: Bool {
         switch self {
         case .notSignedIn, .accessDenied, .storageFull, .notWebDAV, .folderInUse: true
-        case .emptyFile, .verificationFailed, .server: false
+        case .emptyFile, .fileExists, .missingFile, .verificationFailed, .server: false
         }
     }
 }
@@ -120,6 +139,8 @@ extension RemoteStoreError: LocalizedError {
         case .emptyFile: "Le fichier exporté est vide."
         case .notWebDAV: "Cette adresse ne répond pas en WebDAV."
         case .folderInUse: "Un dossier de ce nom contient déjà autre chose. Choisis un autre nom."
+        case .fileExists(let name): "Un autre fichier s'appelle déjà \(name)."
+        case .missingFile: "Le fichier n'est plus sur le serveur."
         case .verificationFailed(let name): "La copie distante de \(name) est incomplète."
         case .server(let status): "Erreur du serveur (code \(status))."
         }

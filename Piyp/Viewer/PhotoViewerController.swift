@@ -9,6 +9,11 @@ final class PhotoViewerController: UIViewController, UIPageViewControllerDataSou
 {
     private(set) var currentItem: PhotoItem
     private var timeline: PhotoTimeline
+    private var assets: PHFetchResult<PHAsset>
+    private let remotePhotos: [RemotePhoto]
+    /// Photos of the server that are being deleted, or already are.
+    private var deleted: Set<String> = []
+    private var lastRequest = 0
     private let remote: RemoteLibrary
     private let pages = UIPageViewController(
         transitionStyle: .scroll, navigationOrientation: .horizontal, options: [.interPageSpacing: 16])
@@ -25,6 +30,8 @@ final class PhotoViewerController: UIViewController, UIPageViewControllerDataSou
 
     init(timeline: PhotoTimeline, index: Int, remote: RemoteLibrary) {
         self.timeline = timeline
+        assets = timeline.assets
+        remotePhotos = timeline.remote
         self.remote = remote
         currentItem = timeline.item(at: index)
         super.init(nibName: nil, bundle: nil)
@@ -86,9 +93,8 @@ final class PhotoViewerController: UIViewController, UIPageViewControllerDataSou
         if case .local(let asset) = item { (isFavorite, isLocal) = (asset.isFavorite, true) }
         favoriteButton.title = isFavorite ? "Retirer des favoris" : "Ajouter aux favoris"
         favoriteButton.image = UIImage(systemName: isFavorite ? "heart.fill" : "heart")
-        // Piyp never changes what is on the server.
+        // The server has no favourites.
         favoriteButton.isEnabled = isLocal
-        deleteButton.isEnabled = isLocal
     }
 
     private func neighbor(of controller: UIViewController, offset: Int) -> UIViewController? {
@@ -136,9 +142,20 @@ final class PhotoViewerController: UIViewController, UIPageViewControllerDataSou
     }
 
     private func apply(_ change: PHChange) async {
-        guard let details = change.changeDetails(for: timeline.assets) else { return }
+        guard let details = change.changeDetails(for: assets) else { return }
+        assets = details.fetchResultAfterChanges
+        await rebuild()
+    }
+
+    private func rebuild() async {
+        lastRequest += 1
+        let request = lastRequest
+        let updated = await PhotoTimeline.make(
+            assets: assets, remote: remotePhotos.filter { !deleted.contains($0.id) })
+        // Several changes may overlap. Only the last one counts.
+        guard request == lastRequest else { return }
         let previousIndex = timeline.index(of: currentItem)
-        timeline = await PhotoTimeline.make(assets: details.fetchResultAfterChanges, remote: timeline.remote)
+        timeline = updated
 
         if let index = timeline.index(of: currentItem) {
             let updated = timeline.item(at: index)
@@ -146,6 +163,7 @@ final class PhotoViewerController: UIViewController, UIPageViewControllerDataSou
             case (.local(let old), .local(let new))
             where old.modificationDate == new.modificationDate || old.isFavorite != new.isFavorite:
                 didShow(updated)
+            case (.remote, .remote): break
             default:
                 // Edited, or deleted from the iPhone but still on the server.
                 show(updated, direction: .forward, animated: false)
@@ -162,24 +180,95 @@ final class PhotoViewerController: UIViewController, UIPageViewControllerDataSou
 
     private func toggleFavorite() {
         guard case .local(let asset) = currentItem else { return }
-        perform { PHAssetChangeRequest(for: asset).isFavorite = !asset.isFavorite }
+        Task { await perform { PHAssetChangeRequest(for: asset).isFavorite = !asset.isFavorite } }
+    }
+
+    private func delete() {
+        switch currentItem {
+        case .remote(let photo):
+            confirmDeletion(
+                message: "Elle ira dans la corbeille de Piyp, sur ton stockage. Tu pourras la restaurer.",
+                actions: [
+                    UIAlertAction(title: "Supprimer du stockage", style: .destructive) { [weak self] _ in
+                        Task { await self?.deleteFromServer(photo) }
+                    }
+                ])
+        case .local(let asset):
+            guard let copy = remotePhotos.first(where: { $0.id == asset.localIdentifier && !deleted.contains($0.id) })
+            else {
+                Task { await deleteFromPhone(asset) }
+                return
+            }
+            confirmDeletion(
+                message: "Cette photo est aussi sur ton stockage. Là-bas, elle irait dans la corbeille de Piyp.",
+                actions: [
+                    UIAlertAction(title: "Supprimer de l'iPhone", style: .destructive) { [weak self] _ in
+                        Task { await self?.deleteFromPhone(asset) }
+                    },
+                    UIAlertAction(title: "Supprimer de l'iPhone et du stockage", style: .destructive) { [weak self] _ in
+                        Task { await self?.deleteEverywhere(asset, copy: copy) }
+                    },
+                ])
+        }
+    }
+
+    private func confirmDeletion(message: String, actions: [UIAlertAction]) {
+        let sheet = UIAlertController(title: nil, message: message, preferredStyle: .actionSheet)
+        for action in actions { sheet.addAction(action) }
+        sheet.addAction(UIAlertAction(title: "Annuler", style: .cancel))
+        sheet.popoverPresentationController?.sourceItem = deleteButton
+        present(sheet, animated: true)
     }
 
     /// iOS asks for confirmation itself and keeps the photo in "Recently Deleted" for 30 days.
-    private func delete() {
-        guard case .local(let asset) = currentItem else { return }
-        perform { PHAssetChangeRequest.deleteAssets([asset] as NSArray) }
+    @discardableResult
+    private func deleteFromPhone(_ asset: PHAsset) async -> Bool {
+        await perform { PHAssetChangeRequest.deleteAssets([asset] as NSArray) }
     }
 
-    private func perform(_ changes: @escaping @Sendable () -> Void) {
-        Task {
-            do {
-                try await PHPhotoLibrary.shared().performChanges(changes)
-            } catch let error as PHPhotosError where error.code == .userCancelled {
-                return
-            } catch {
-                show(error)
-            }
+    /// Moves on to the next photo at once, and lists it again if the server refuses.
+    private func deleteFromServer(_ photo: RemotePhoto) async {
+        let host = navigationController?.presentingViewController
+        let hidden = hide(photo)
+        async let deletion: Void = remote.delete(photo)
+        await rebuild()
+        do {
+            try await deletion
+        } catch {
+            deleted.subtract(hidden)
+            await rebuild()
+            // The viewer may be closed by now.
+            show(error, on: viewIfLoaded?.window == nil ? host : self)
+        }
+    }
+
+    /// First from the iPhone, because the person can still say no when iOS asks.
+    private func deleteEverywhere(_ asset: PHAsset, copy: RemotePhoto) async {
+        let hidden = hide(copy)
+        if await deleteFromPhone(asset) {
+            await deleteFromServer(copy)
+        } else {
+            deleted.subtract(hidden)
+        }
+    }
+
+    /// With the entries that use the same files, which would otherwise take its place.
+    private func hide(_ photo: RemotePhoto) -> [String] {
+        let identifiers = [photo.id] + remotePhotos.filter { $0.sharesFile(with: photo) }.map(\.id)
+        deleted.formUnion(identifiers)
+        return identifiers
+    }
+
+    /// Returns false when the person refuses or when the change fails.
+    private func perform(_ changes: @escaping @Sendable () -> Void) async -> Bool {
+        do {
+            try await PHPhotoLibrary.shared().performChanges(changes)
+            return true
+        } catch let error as PHPhotosError where error.code == .userCancelled {
+            return false
+        } catch {
+            show(error)
+            return false
         }
     }
 
@@ -213,10 +302,10 @@ final class PhotoViewerController: UIViewController, UIPageViewControllerDataSou
         present(sheet, animated: true)
     }
 
-    private func show(_ error: any Error) {
+    private func show(_ error: any Error, on presenter: UIViewController? = nil) {
         let alert = UIAlertController(
             title: "Action impossible", message: error.localizedDescription, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "OK", style: .default))
-        present(alert, animated: true)
+        (presenter ?? self).present(alert, animated: true)
     }
 }

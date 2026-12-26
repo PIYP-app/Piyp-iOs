@@ -100,17 +100,31 @@ public actor RemoteCatalog {
         let time = Int64(Date.now.timeIntervalSince1970 * 1000)
         let id = "\(time)-\(UUID().uuidString.prefix(8))"
         if !thumbnails.isEmpty {
-            try await upload(thumbnails, name: "\(id).thumbs", type: "application/octet-stream", to: store)
+            try await upload(
+                thumbnails, name: "\(id).thumbs", type: "application/octet-stream", to: folder.components, on: store)
         }
         let index = try JSONEncoder().encode(Segment(entries: entries))
-        try await upload(index, name: "\(id).json", type: "application/json", to: store)
+        try await upload(index, name: "\(id).json", type: "application/json", to: folder.components, on: store)
     }
 
-    private static func upload(_ data: Data, name: String, type: String, to store: any RemoteStore) async throws {
+    /// Removes photos from the index of the server. Segments never change, so a newer one says that
+    /// these photos have no file any more. Publishing them again brings them back.
+    static func withdraw(_ photos: [RemotePhoto], from store: any RemoteStore) async throws {
+        let withdrawn = photos.map {
+            RemotePhoto(
+                id: $0.id, date: nil, kind: $0.kind, width: 0, height: 0, duration: 0,
+                latitude: nil, longitude: nil, files: [])
+        }
+        try await publish(withdrawn.map { NewPhoto(photo: $0, thumbnail: nil) }, to: store)
+    }
+
+    static func upload(
+        _ data: Data, name: String, type: String, to folder: [String], on store: any RemoteStore
+    ) async throws {
         let url = URL.temporaryDirectory.appending(path: "\(UUID().uuidString)-\(name)")
         try data.write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
-        let file = BackupFile(localURL: url, name: name, folder: folder.components, mimeType: type, size: Int64(data.count))
+        let file = BackupFile(localURL: url, name: name, folder: folder, mimeType: type, size: Int64(data.count))
         _ = try await store.upload(file) { _ in }
     }
 
@@ -210,7 +224,8 @@ public actor RemoteCatalog {
         locations = [:]
         for (id, segment) in segments.sorted(by: { $0.key < $1.key }) {
             for (index, entry) in segment.entries.enumerated() {
-                locations[entry.photo.id] = Location(segment: id, index: index)
+                // Without a file, the photo was deleted, see `withdraw`.
+                locations[entry.photo.id] = entry.photo.files.isEmpty ? nil : Location(segment: id, index: index)
             }
         }
         return locations.values
