@@ -40,6 +40,11 @@ final class BackupEngine {
         }
     }
 
+    private struct Upload: Sendable {
+        let asset: AssetVersion
+        let photo: RemoteCatalog.NewPhoto
+    }
+
     private static let parallelUploads = 3
     private static let maximumConsecutiveFailures = 10
 
@@ -58,6 +63,8 @@ final class BackupEngine {
     private let networkMonitor = NWPathMonitor()
     private var ledger: BackupLedger?
     private var run: Task<Void, Never>?
+    /// Sent, but not listed yet in the index of the server.
+    private var unlisted: [Upload] = []
     private var uploadFractions: [String: Double] = [:]
 
     init(
@@ -146,36 +153,53 @@ final class BackupEngine {
         pendingCount = pending.count
         status = .running
 
+        unlisted = []
+        do {
+            try await upload(pending, to: store, ledger: ledger, options: options)
+        } catch {
+            // Keeps the work already done. A new task, because this one may have been cancelled.
+            try? await Task { try await self.listUploads(on: store, ledger: ledger) }.value
+            throw error
+        }
+        try await listUploads(on: store, ledger: ledger)
+    }
+
+    private func upload(
+        _ pending: [AssetVersion], to store: any RemoteStore, ledger: BackupLedger, options: Options
+    ) async throws {
         var remaining = pending.makeIterator()
         var consecutiveFailures = 0
-        try await withThrowingTaskGroup(of: (AssetVersion, (any Error)?).self) { group in
+        try await withThrowingTaskGroup(of: (AssetVersion, Result<RemoteCatalog.NewPhoto?, any Error>).self) { group in
             func startNext() throws {
                 guard let asset = remaining.next() else { return }
                 try checkNetwork(options)
+                uploadFractions[asset.id] = 0
                 group.addTask {
                     do {
-                        try await self.upload(asset, to: store)
-                        return (asset, nil)
+                        return (asset, .success(try await self.upload(asset, to: store)))
                     } catch {
-                        return (asset, error)
+                        return (asset, .failure(error))
                     }
                 }
             }
 
             for _ in 0..<Self.parallelUploads { try startNext() }
-            while let (asset, error) = try await group.next() {
+            while let (asset, result) = try await group.next() {
                 uploadFractions[asset.id] = nil
-                if let error {
+                switch result {
+                case .failure(let error):
                     if Self.stopsBackup(error) { throw error }
                     consecutiveFailures += 1
                     failures.append(Failure(id: asset.id, message: error.localizedDescription))
                     if consecutiveFailures >= Self.maximumConsecutiveFailures {
                         throw StopReason.tooManyFailures(error.localizedDescription)
                     }
-                } else {
+                case .success(let photo):
                     consecutiveFailures = 0
-                    try await ledger.markBackedUp(asset, destination: store.destinationID)
-                    backedUp[asset.id] = asset.modified
+                    if let photo { unlisted.append(Upload(asset: asset, photo: photo)) }
+                    if unlisted.count >= RemoteCatalog.segmentSize {
+                        try await listUploads(on: store, ledger: ledger)
+                    }
                 }
                 completedCount += 1
                 try startNext()
@@ -183,23 +207,49 @@ final class BackupEngine {
         }
     }
 
-    private nonisolated func upload(_ version: AssetVersion, to store: any RemoteStore) async throws {
-        // Deleted since the comparison: nothing left to save.
-        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [version.id], options: nil).firstObject else {
-            return
+    /// Adds the last uploads to the index of the server, and only then records them as saved. If
+    /// the app dies in between, they are found on the server and listed by the next backup.
+    private func listUploads(on store: any RemoteStore, ledger: BackupLedger) async throws {
+        let uploads = unlisted.sorted {
+            ($0.photo.photo.date ?? .distantPast) > ($1.photo.photo.date ?? .distantPast)
         }
+        unlisted = []
+        try await RemoteCatalog.publish(uploads.map(\.photo), to: store)
+        for upload in uploads {
+            try await ledger.markBackedUp(upload.asset, destination: store.destinationID)
+            backedUp[upload.asset.id] = upload.asset.modified
+        }
+    }
+
+    /// Returns nil when the photo was deleted since the comparison: there is nothing left to save.
+    private nonisolated func upload(
+        _ version: AssetVersion, to store: any RemoteStore
+    ) async throws -> RemoteCatalog.NewPhoto? {
+        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [version.id], options: nil).firstObject else {
+            return nil
+        }
+        var files: [RemotePhoto.File] = []
         let folder = Self.exportFolder.appending(path: UUID().uuidString)
-        try await AssetExporter.forEachFile(of: asset, in: folder) { file, position, count in
+        try await AssetExporter.forEachFile(of: asset, in: folder) { file, role, position, count in
             _ = try await store.upload(file) { sent in
                 let fraction = (Double(position) + Double(sent) / Double(max(file.size, 1))) / Double(count)
                 Task { @MainActor in self.report(fraction, for: version.id) }
             }
+            files.append(RemotePhoto.File(role: role, path: file.folder + [file.name], size: file.size))
         }
+        let coordinate = asset.location?.coordinate
+        let photo = RemotePhoto(
+            id: asset.localIdentifier, date: asset.creationDate,
+            kind: asset.mediaType == .video
+                ? .video : asset.mediaSubtypes.contains(.photoLive) ? .livePhoto : .photo,
+            width: asset.pixelWidth, height: asset.pixelHeight, duration: asset.duration,
+            latitude: coordinate?.latitude, longitude: coordinate?.longitude, files: files)
+        return RemoteCatalog.NewPhoto(photo: photo, thumbnail: await AssetExporter.thumbnail(of: asset))
     }
 
     private func report(_ fraction: Double, for identifier: String) {
         // Progress reports may arrive after the end of the upload.
-        guard isRunning, backedUp[identifier] == nil else { return }
+        guard uploadFractions[identifier] != nil else { return }
         uploadFractions[identifier] = min(1, fraction)
     }
 

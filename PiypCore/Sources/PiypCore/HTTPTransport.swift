@@ -9,6 +9,8 @@ public enum HTTPBody: Sendable {
 /// The network boundary, replaced by an in-memory server in tests.
 public protocol HTTPTransport: Sendable {
     func send(_ request: URLRequest, body: HTTPBody?) async throws -> (Data, HTTPURLResponse)
+    /// Saves the response body in a temporary file, which the caller has to move.
+    func download(_ request: URLRequest) async throws -> (URL, HTTPURLResponse)
 }
 
 public struct URLSessionTransport: HTTPTransport {
@@ -50,6 +52,12 @@ public struct URLSessionTransport: HTTPTransport {
         }
         guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         return (data, response)
+    }
+
+    public func download(_ request: URLRequest) async throws -> (URL, HTTPURLResponse) {
+        let (url, response) = try await session.download(for: request)
+        guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        return (url, response)
     }
 }
 

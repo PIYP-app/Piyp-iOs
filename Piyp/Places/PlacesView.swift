@@ -1,5 +1,6 @@
 import MapKit
 import Photos
+import PiypCore
 import SwiftUI
 
 struct PlacesView: View {
@@ -10,6 +11,7 @@ struct PlacesView: View {
     }
 
     @Environment(PhotoLibrary.self) private var library
+    @Environment(RemoteLibrary.self) private var remote
     @Environment(BackupEngine.self) private var backup
     @State private var selection: Selection?
 
@@ -17,9 +19,9 @@ struct PlacesView: View {
         if library.access == .denied {
             PhotoAccessView()
         } else {
-            PhotoMap(timeline: library.timeline, version: library.version) { identifiers, coordinate in
+            PhotoMap(timeline: library.timeline, version: library.version, remote: remote) { identifiers, coordinate in
                 Task {
-                    async let timeline = PhotoTimeline.make(withIdentifiers: identifiers)
+                    async let timeline = library.timeline.subset(withIdentifiers: identifiers)
                     async let title = Self.placeName(at: coordinate)
                     selection = await Selection(timeline: timeline, title: title ?? "Lieu")
                 }
@@ -27,7 +29,7 @@ struct PlacesView: View {
             .ignoresSafeArea()
             .sheet(item: $selection) { selection in
                 NavigationStack {
-                    PhotoGrid(timeline: selection.timeline, version: 0, backedUp: backup.backedUp)
+                    PhotoGrid(timeline: selection.timeline, version: 0, backedUp: backup.backedUp, remote: remote)
                         .ignoresSafeArea()
                         .navigationTitle(selection.title)
                         .navigationBarTitleDisplayMode(.inline)
@@ -44,19 +46,31 @@ struct PlacesView: View {
     }
 }
 
-private final class PhotoAnnotation: NSObject, MKAnnotation {
-    let assetIdentifier: String
+private struct LocatedPhoto: Sendable {
+    let id: String
+    let remotePhoto: RemotePhoto?
     let coordinate: CLLocationCoordinate2D
+}
 
-    init(assetIdentifier: String, coordinate: CLLocationCoordinate2D) {
-        self.assetIdentifier = assetIdentifier
-        self.coordinate = coordinate
+private final class PhotoAnnotation: NSObject, MKAnnotation {
+    let photoIdentifier: String
+    /// Set for a photo that is only on the server.
+    let remotePhoto: RemotePhoto?
+    let coordinate: CLLocationCoordinate2D
+    let remote: RemoteLibrary
+
+    init(_ photo: LocatedPhoto, remote: RemoteLibrary) {
+        photoIdentifier = photo.id
+        remotePhoto = photo.remotePhoto
+        coordinate = photo.coordinate
+        self.remote = remote
     }
 }
 
 private struct PhotoMap: UIViewRepresentable {
     let timeline: PhotoTimeline
     let version: Int
+    let remote: RemoteLibrary
     let onSelect: ([String], CLLocationCoordinate2D) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -75,7 +89,7 @@ private struct PhotoMap: UIViewRepresentable {
 
     func updateUIView(_ map: MKMapView, context: Context) {
         context.coordinator.onSelect = onSelect
-        context.coordinator.show(timeline, version: version, on: map)
+        context.coordinator.show(timeline, version: version, remote: remote, on: map)
     }
 
     @MainActor
@@ -84,39 +98,37 @@ private struct PhotoMap: UIViewRepresentable {
         private var version: Int?
         private var loading: Task<Void, Never>?
 
-        func show(_ timeline: PhotoTimeline, version: Int, on map: MKMapView) {
+        func show(_ timeline: PhotoTimeline, version: Int, remote: RemoteLibrary, on map: MKMapView) {
             guard self.version != version else { return }
             self.version = version
             loading?.cancel()
             loading = Task {
-                let located = await Self.locatedAssets(in: timeline)
+                let located = await Self.locatedPhotos(in: timeline)
                 guard !Task.isCancelled else { return }
                 let isFirstLoad = map.annotations.isEmpty
                 map.removeAnnotations(map.annotations)
-                map.addAnnotations(located.map { PhotoAnnotation(assetIdentifier: $0.id, coordinate: $0.coordinate) })
+                map.addAnnotations(located.map { PhotoAnnotation($0, remote: remote) })
                 if isFirstLoad { map.showAnnotations(map.annotations, animated: false) }
             }
         }
 
-        private struct LocatedAsset: Sendable {
-            let id: String
-            let coordinate: CLLocationCoordinate2D
-        }
-
         @concurrent
-        private nonisolated static func locatedAssets(in timeline: PhotoTimeline) async -> [LocatedAsset] {
-            var result: [LocatedAsset] = []
-            timeline.assets.enumerateObjects { asset, _, _ in
-                guard let coordinate = asset.location?.coordinate, CLLocationCoordinate2DIsValid(coordinate) else { return }
-                result.append(LocatedAsset(id: asset.localIdentifier, coordinate: coordinate))
+        private nonisolated static func locatedPhotos(in timeline: PhotoTimeline) async -> [LocatedPhoto] {
+            (0..<timeline.count).compactMap { index in
+                autoreleasepool {
+                    let item = timeline.item(at: index)
+                    guard let coordinate = item.coordinate, CLLocationCoordinate2DIsValid(coordinate) else { return nil }
+                    var remotePhoto: RemotePhoto?
+                    if case .remote(let photo) = item { remotePhoto = photo }
+                    return LocatedPhoto(id: item.id, remotePhoto: remotePhoto, coordinate: coordinate)
+                }
             }
-            return result
         }
 
         func mapView(_ map: MKMapView, didSelect annotation: any MKAnnotation) {
             map.deselectAnnotation(annotation, animated: false)
             let members = (annotation as? MKClusterAnnotation)?.memberAnnotations ?? [annotation]
-            let identifiers = members.compactMap { ($0 as? PhotoAnnotation)?.assetIdentifier }
+            let identifiers = members.compactMap { ($0 as? PhotoAnnotation)?.photoIdentifier }
             if !identifiers.isEmpty { onSelect(identifiers, annotation.coordinate) }
         }
     }
@@ -129,6 +141,7 @@ private final class PhotoAnnotationView: MKAnnotationView {
     private let imageView = UIImageView()
     private let countLabel = UILabel()
     private var request: PHImageRequestID?
+    private var loading: Task<Void, Never>?
 
     override var annotation: (any MKAnnotation)? {
         didSet { showAnnotation() }
@@ -164,6 +177,7 @@ private final class PhotoAnnotationView: MKAnnotationView {
     private func showAnnotation() {
         if let request { PHImageManager.default().cancelImageRequest(request) }
         request = nil
+        loading?.cancel()
         imageView.image = nil
 
         let cluster = annotation as? MKClusterAnnotation
@@ -175,8 +189,15 @@ private final class PhotoAnnotationView: MKAnnotationView {
             countLabel.frame = CGRect(x: Self.side - width + 6, y: -6, width: width, height: 18)
         }
 
-        guard let photo = (cluster?.memberAnnotations.first ?? annotation) as? PhotoAnnotation,
-              let asset = PHAsset.fetchAssets(withLocalIdentifiers: [photo.assetIdentifier], options: nil).firstObject
+        guard let photo = (cluster?.memberAnnotations.first ?? annotation) as? PhotoAnnotation else { return }
+        if let remotePhoto = photo.remotePhoto {
+            loading = Task { [weak self] in
+                let image = await photo.remote.thumbnail(for: remotePhoto)
+                if !Task.isCancelled { self?.imageView.image = image }
+            }
+            return
+        }
+        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [photo.photoIdentifier], options: nil).firstObject
         else { return }
         let side = Self.side * traitCollection.displayScale
         let options = PHImageRequestOptions()

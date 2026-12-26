@@ -1,4 +1,5 @@
 import Photos
+import PiypCore
 import UIKit
 
 final class PhotoCell: UICollectionViewCell {
@@ -11,17 +12,17 @@ final class PhotoCell: UICollectionViewCell {
         return formatter
     }()
 
-    private(set) var assetIdentifier: String?
-    var isBackedUp = false {
-        didSet { backupBadge.isHidden = !isBackedUp }
-    }
+    private static let savedSymbol = UIImage(systemName: "checkmark.icloud.fill")
+    private static let remoteSymbol = UIImage(systemName: "icloud.and.arrow.down")
 
+    private var item: PhotoItem?
     private let imageView = UIImageView()
     private let durationLabel = UILabel()
-    private let backupBadge = UIImageView(image: UIImage(systemName: "checkmark.icloud.fill"))
+    private let backupBadge = UIImageView()
     private let favoriteBadge = UIImageView(image: UIImage(systemName: "heart.fill"))
     private var manager: PHImageManager?
     private var request: PHImageRequestID?
+    private var loading: Task<Void, Never>?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -65,33 +66,57 @@ final class PhotoCell: UICollectionViewCell {
         super.prepareForReuse()
         cancelRequest()
         imageView.image = nil
-        assetIdentifier = nil
+        item = nil
     }
 
     func show(_ asset: PHAsset, size: CGSize, manager: PHImageManager, options: PHImageRequestOptions) {
-        cancelRequest()
-        self.manager = manager
-        assetIdentifier = asset.localIdentifier
+        prepare(for: .local(asset))
         favoriteBadge.isHidden = !asset.isFavorite
-        durationLabel.isHidden = asset.mediaType != .video
-        durationLabel.text = Self.durationFormatter.string(from: asset.duration)
-        let kind = asset.mediaType == .video ? "Vidéo" : "Photo"
-        accessibilityLabel = asset.creationDate.map {
-            "\(kind), \($0.formatted(date: .long, time: .shortened))"
-        } ?? kind
-
+        self.manager = manager
         let identifier = asset.localIdentifier
         request = manager.requestImage(for: asset, targetSize: size, contentMode: .aspectFill, options: options) {
             [weak self] image, _ in
             // The cell may show another photo by now.
-            guard let self, let image, assetIdentifier == identifier else { return }
+            guard let self, let image, item?.id == identifier else { return }
             imageView.image = image
         }
+    }
+
+    func show(_ photo: RemotePhoto, from remote: RemoteLibrary) {
+        prepare(for: .remote(photo))
+        favoriteBadge.isHidden = true
+        imageView.image = remote.cachedThumbnail(for: photo)
+        guard imageView.image == nil else { return }
+        loading = Task { [weak self] in
+            let image = await remote.thumbnail(for: photo)
+            guard let self, let image, !Task.isCancelled, item?.id == photo.id else { return }
+            imageView.image = image
+        }
+    }
+
+    /// A tick for a local photo that is also on the server, an arrow for one that is only there.
+    func updateBadge(backedUp: [String: Double]) {
+        switch item {
+        case .local(let asset): backupBadge.image = backedUp[asset.localIdentifier] == nil ? nil : Self.savedSymbol
+        case .remote: backupBadge.image = Self.remoteSymbol
+        case nil: backupBadge.image = nil
+        }
+    }
+
+    private func prepare(for item: PhotoItem) {
+        cancelRequest()
+        self.item = item
+        durationLabel.isHidden = !item.isVideo
+        durationLabel.text = Self.durationFormatter.string(from: item.duration)
+        let kind = item.isVideo ? "Vidéo" : "Photo"
+        accessibilityLabel = item.date.map { "\(kind), \($0.formatted(date: .long, time: .shortened))" } ?? kind
     }
 
     private func cancelRequest() {
         if let request { manager?.cancelImageRequest(request) }
         request = nil
+        loading?.cancel()
+        loading = nil
     }
 }
 

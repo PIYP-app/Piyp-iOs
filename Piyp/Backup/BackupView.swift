@@ -4,6 +4,7 @@ import SwiftUI
 struct BackupView: View {
     @Environment(BackupSettings.self) private var settings
     @Environment(BackupEngine.self) private var engine
+    @Environment(RemoteLibrary.self) private var remote
     @State private var isConnecting = false
     @State private var isConfirmingDisconnection = false
 
@@ -111,6 +112,13 @@ struct BackupView: View {
                 LabeledContent(
                     "Dossier", value: folder.appending(path: "Piyp").path(percentEncoded: false))
             }
+            if remote.isSyncing {
+                LabeledContent("Photos sur le serveur") { ProgressView() }
+            } else if let message = remote.message {
+                Label(message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            } else {
+                LabeledContent("Photos sur le serveur", value: remote.photos.count.formatted())
+            }
             Button("Déconnecter", role: .destructive) { isConfirmingDisconnection = true }
                 .disabled(engine.isRunning)
                 .confirmationDialog(
@@ -118,7 +126,10 @@ struct BackupView: View {
                 ) {
                     Button("Déconnecter", role: .destructive) {
                         settings.disconnect()
-                        Task { await engine.loadHistory() }
+                        Task {
+                            await engine.loadHistory()
+                            await remote.refresh()
+                        }
                     }
                 } message: {
                     Text("Les photos déjà envoyées restent sur le serveur.")

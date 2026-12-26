@@ -10,6 +10,8 @@ L'app est écrite en Swift et n'a aucune dépendance externe. Elle succède à l
 
 - **Photos** : toute la photothèque par mois, zoom à deux doigts, visionneuse avec Live Photos, HDR et
   vidéos, favoris, partage, suppression, informations de prise de vue.
+- **Photos sur le serveur** : celles qui ne sont plus sur l'iPhone restent dans la photothèque et sur la
+  carte. Seule leur miniature est lue, l'original se télécharge à l'ouverture.
 - **Lieux** : les photos géolocalisées sur une carte.
 - **Sauvegarde** : envoi des originaux (RAW, vidéo des Live Photos et version retouchée compris) dans
   `Piyp/AAAA/MM/`. Elle continue quand on quitte l'app, et peut tourner pendant la charge.
@@ -38,13 +40,27 @@ Le WebDAV n'est pas disponible avec
   fournit pas d'empreinte du contenu, donc la vérification porte sur la taille.
 - Le nom contient une empreinte du contenu : réinstaller l'app ne crée pas de doublons.
 - WebDAV ne sait pas reprendre un envoi : une vidéo interrompue repart de zéro.
-- Les photos qui ne sont plus sur l'iPhone ne sont pas encore consultables depuis le serveur.
+- Une photo supprimée de l'iPhone reste sur le serveur, donc dans Piyp. L'effacer du serveur se fait
+  pour l'instant depuis kDrive.
+- Piyp n'affiche que ce qu'il a envoyé lui-même, pas les photos déposées sur le serveur autrement.
+
+## Comment les miniatures se chargent
+
+Il n'y a aucun serveur intermédiaire. Pendant la sauvegarde, l'iPhone écrit dans `Piyp/_index/`, par
+groupes de 128 photos :
+
+- `<id>.thumbs` : les miniatures, bout à bout ;
+- `<id>.json` : date, lieu, dimensions, chemins, et position de chaque miniature.
+
+Ces fichiers ne changent plus ensuite. À l'ouverture, l'app liste le dossier et ne lit que les `.json`
+qu'elle ne connaît pas. Au défilement, elle lit 32 miniatures par requête (`Range`), puis les garde en
+cache. Si le serveur ignore `Range`, elle lit le paquet entier.
 
 ## Code
 
 | Dossier | Rôle |
 | --- | --- |
-| `PiypCore` | Paquet Swift sans interface : WebDAV, nommage, historique. `swift test --package-path PiypCore` |
+| `PiypCore` | Paquet Swift sans interface : WebDAV, index et miniatures, nommage, historique. `swift test --package-path PiypCore` |
 | `Piyp/Library`, `Piyp/Viewer`, `Piyp/Places` | Photothèque, visionneuse, carte |
 | `Piyp/Backup` | Export des originaux, moteur de sauvegarde, tâches de fond, connexion |
 

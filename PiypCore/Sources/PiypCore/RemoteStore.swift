@@ -19,12 +19,22 @@ public struct BackupFile: Sendable {
     }
 }
 
+public struct RemoteFile: Sendable, Equatable {
+    public let name: String
+    public let size: Int64?
+
+    public init(name: String, size: Int64?) {
+        self.name = name
+        self.size = size
+    }
+}
+
 public enum UploadOutcome: Sendable, Equatable {
     case uploaded
     case alreadyPresent
 }
 
-/// Where originals are backed up. The rest of the app only knows this protocol, so another
+/// Where originals are backed up. Paths are relative to the backup folder. The rest of the app only knows this protocol, so another
 /// provider (the kDrive API for instance) can be added without touching the backup engine.
 public protocol RemoteStore: Sendable {
     /// Stable identifier of the account and location. Backup history is kept per destination.
@@ -37,6 +47,15 @@ public protocol RemoteStore: Sendable {
     /// Calling it again with the same file never creates a duplicate.
     /// - Parameter progress: receives the number of bytes sent so far.
     func upload(_ file: BackupFile, progress: @escaping @Sendable (Int64) -> Void) async throws -> UploadOutcome
+
+    /// Files directly inside a folder. Empty when the folder does not exist yet.
+    func files(in folder: [String]) async throws -> [RemoteFile]
+
+    /// Reads a file, or only some of its bytes.
+    func read(_ path: [String], range: Range<Int64>?) async throws -> Data
+
+    /// Downloads a file to disk. `destination` must not exist yet.
+    func download(_ path: [String], to destination: URL) async throws
 }
 
 public enum RemoteStoreError: Error, Equatable {

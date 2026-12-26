@@ -4,6 +4,7 @@ struct RootView: View {
     private enum Tab: Hashable { case library, places, backup }
 
     @Environment(PhotoLibrary.self) private var library
+    @Environment(RemoteLibrary.self) private var remote
     @Environment(BackupEngine.self) private var backup
     @State private var tab = Tab.library
 
@@ -22,6 +23,13 @@ struct RootView: View {
         .task {
             await backup.loadHistory()
             await library.start()
+            await remote.trimCache()
+        }
+        .onChange(of: remote.photos) { _, photos in
+            Task { await library.show(remote: photos) }
+        }
+        .onChange(of: backup.isRunning) { _, isRunning in
+            if !isRunning { Task { await remote.refresh() } }
         }
     }
 }

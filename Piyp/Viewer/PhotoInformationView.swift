@@ -1,6 +1,7 @@
 import ImageIO
 import MapKit
 import Photos
+import PiypCore
 import SwiftUI
 
 struct PhotoInformationView: View {
@@ -10,19 +11,21 @@ struct PhotoInformationView: View {
         var settings: String
     }
 
-    let asset: PHAsset
+    let item: PhotoItem
+    let remote: RemoteLibrary
     @State private var camera: Camera?
 
     var body: some View {
         List {
             Section {
-                if let date = asset.creationDate {
+                if let date = item.date {
                     LabeledContent("Date", value: date.formatted(date: .long, time: .shortened))
                 }
-                if let name = PHAssetResource.assetResources(for: asset).first?.originalFilename {
+                if let name = fileName {
                     LabeledContent("Fichier", value: name)
                 }
-                LabeledContent("Dimensions", value: "\(asset.pixelWidth) × \(asset.pixelHeight)")
+                LabeledContent("Dimensions", value: "\(Int(item.pixelSize.width)) × \(Int(item.pixelSize.height))")
+                if case .remote = item { LabeledContent("Emplacement", value: "Serveur uniquement") }
             }
             if let camera {
                 Section("Appareil") {
@@ -30,7 +33,7 @@ struct PhotoInformationView: View {
                     if !camera.settings.isEmpty { Text(camera.settings).foregroundStyle(.secondary) }
                 }
             }
-            if let coordinate = asset.location?.coordinate {
+            if let coordinate = item.coordinate {
                 Section("Lieu") {
                     Map(
                         initialPosition: .region(
@@ -47,17 +50,32 @@ struct PhotoInformationView: View {
         .task { camera = await loadCamera() }
     }
 
-    private func loadCamera() async -> Camera? {
-        guard asset.mediaType == .image else { return nil }
-        let options = PHImageRequestOptions()
-        options.isNetworkAccessAllowed = true
-        let data = await withCheckedContinuation { (continuation: CheckedContinuation<Data?, Never>) in
-            PHImageManager.default().requestImageDataAndOrientation(for: asset, options: options) { data, _, _, _ in
-                continuation.resume(returning: data)
-            }
+    private var fileName: String? {
+        switch item {
+        case .local(let asset): PHAssetResource.assetResources(for: asset).first?.originalFilename
+        case .remote(let photo): photo.displayFile?.path.last
         }
-        guard let data,
-              let source = CGImageSourceCreateWithData(data as CFData, nil),
+    }
+
+    private func imageSource() async -> CGImageSource? {
+        switch item {
+        case .local(let asset):
+            let options = PHImageRequestOptions()
+            options.isNetworkAccessAllowed = true
+            let data = await withCheckedContinuation { (continuation: CheckedContinuation<Data?, Never>) in
+                PHImageManager.default().requestImageDataAndOrientation(for: asset, options: options) { data, _, _, _ in
+                    continuation.resume(returning: data)
+                }
+            }
+            return data.flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
+        case .remote(let photo):
+            guard let url = try? await remote.original(of: photo) else { return nil }
+            return CGImageSourceCreateWithURL(url as CFURL, nil)
+        }
+    }
+
+    private func loadCamera() async -> Camera? {
+        guard !item.isVideo, let source = await imageSource(),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
         else { return nil }
         let tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any]

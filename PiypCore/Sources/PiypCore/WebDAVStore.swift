@@ -41,12 +41,37 @@ public struct WebDAVClient: Sendable {
 
     /// Folders directly inside `folder`, sorted by name.
     public func subfolders(of folder: URL) async throws -> [WebDAVEntry] {
-        guard let entries = try await propfind(folder, depth: 1) else { throw RemoteStoreError.server(status: 404) }
+        guard let entries = try await children(of: folder) else { throw RemoteStoreError.server(status: 404) }
+        return entries
+            .filter(\.isFolder)
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// Nil when the folder does not exist.
+    func children(of folder: URL) async throws -> [WebDAVEntry]? {
         // The folder lists itself too.
         let own = Self.normalizedPath(folder)
-        return entries
-            .filter { $0.isFolder && Self.normalizedPath($0.url) != own }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        return try await propfind(folder, depth: 1)?.filter { Self.normalizedPath($0.url) != own }
+    }
+
+    func read(_ url: URL, range: Range<Int64>?) async throws -> Data {
+        var request = request("GET", url)
+        if let range {
+            request.setValue("bytes=\(range.lowerBound)-\(range.upperBound - 1)", forHTTPHeaderField: "Range")
+        }
+        let (data, response) = try await transport.send(request, body: nil)
+        try Self.check(response)
+        // A server is free to ignore the range and to answer 200 with the whole file.
+        guard let range, response.statusCode != 206 else { return data }
+        guard range.upperBound <= data.count else { throw URLError(.cannotDecodeContentData) }
+        return data.subdata(in: Int(range.lowerBound)..<Int(range.upperBound))
+    }
+
+    func download(_ url: URL, to destination: URL) async throws {
+        let (file, response) = try await transport.download(request("GET", url))
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Self.check(response)
+        try FileManager.default.moveItem(at: file, to: destination)
     }
 
     /// Size of a file, or nil when it does not exist or when the server does not report it.
@@ -152,10 +177,38 @@ public actor WebDAVStore: RemoteStore {
         _ file: BackupFile, progress: @escaping @Sendable (Int64) -> Void
     ) async throws -> UploadOutcome {
         guard file.size > 0 else { throw RemoteStoreError.emptyFile }
+        return try await retrying { try await self.attemptUpload(file, progress: progress) }
+    }
+
+    public func files(in folder: [String]) async throws -> [RemoteFile] {
+        let url = url(for: folder, isFolder: true)
+        let entries = try await retrying { try await self.client.children(of: url) }
+        return (entries ?? []).filter { !$0.isFolder }.map { RemoteFile(name: $0.name, size: $0.size) }
+    }
+
+    public func read(_ path: [String], range: Range<Int64>?) async throws -> Data {
+        let url = url(for: path, isFolder: false)
+        return try await retrying { try await self.client.read(url, range: range) }
+    }
+
+    public func download(_ path: [String], to destination: URL) async throws {
+        let url = url(for: path, isFolder: false)
+        try await retrying { try await self.client.download(url, to: destination) }
+    }
+
+    private func url(for path: [String], isFolder: Bool) -> URL {
+        path.enumerated().reduce(root) { url, component in
+            let isLast = component.offset == path.count - 1
+            return url.appending(
+                path: component.element, directoryHint: isLast && !isFolder ? .notDirectory : .isDirectory)
+        }
+    }
+
+    private func retrying<T: Sendable>(_ operation: @Sendable () async throws -> T) async throws -> T {
         var failures = 0
         while true {
             do {
-                return try await attemptUpload(file, progress: progress)
+                return try await operation()
             } catch let error where Self.isTransient(error) {
                 failures += 1
                 guard failures < backoff.maximumAttempts else { throw error }

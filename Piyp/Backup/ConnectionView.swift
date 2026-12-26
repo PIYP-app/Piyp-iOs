@@ -31,6 +31,7 @@ struct ConnectionView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(BackupSettings.self) private var settings
     @Environment(BackupEngine.self) private var engine
+    @Environment(RemoteLibrary.self) private var remote
     @State private var address = ""
     @State private var username = ""
     @State private var password = ""
@@ -111,6 +112,7 @@ struct ConnectionView: View {
         try settings.connect(
             folder.connection.account, password: folder.connection.password, parentFolder: folder.url)
         await engine.loadHistory()
+        Task { await remote.refresh() }
         dismiss()
     }
 }

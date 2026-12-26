@@ -2,6 +2,7 @@ import SwiftUI
 
 struct LibraryView: View {
     @Environment(PhotoLibrary.self) private var library
+    @Environment(RemoteLibrary.self) private var remote
     @Environment(BackupEngine.self) private var backup
 
     var body: some View {
@@ -14,7 +15,9 @@ struct LibraryView: View {
                 } else if library.timeline.months.isEmpty {
                     ContentUnavailableView("Aucune photo", systemImage: "photo.on.rectangle.angled")
                 } else {
-                    PhotoGrid(timeline: library.timeline, version: library.version, backedUp: backup.backedUp)
+                    PhotoGrid(
+                        timeline: library.timeline, version: library.version, backedUp: backup.backedUp,
+                        remote: remote)
                         .ignoresSafeArea()
                 }
             }
@@ -30,9 +33,10 @@ struct PhotoGrid: UIViewControllerRepresentable {
     let timeline: PhotoTimeline
     let version: Int
     let backedUp: [String: Double]
+    let remote: RemoteLibrary
 
     func makeUIViewController(context: Context) -> PhotoGridViewController {
-        PhotoGridViewController()
+        PhotoGridViewController(remote: remote)
     }
 
     func updateUIViewController(_ controller: PhotoGridViewController, context: Context) {

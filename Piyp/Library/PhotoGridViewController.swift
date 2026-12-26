@@ -5,6 +5,7 @@ final class PhotoGridViewController: UICollectionViewController, UICollectionVie
     private static let columnChoices = [3, 5, 8]
     private static let spacing: CGFloat = 2
 
+    private let remote: RemoteLibrary
     private let imageManager = PHCachingImageManager()
     private let thumbnailOptions: PHImageRequestOptions = {
         let options = PHImageRequestOptions()
@@ -20,7 +21,8 @@ final class PhotoGridViewController: UICollectionViewController, UICollectionVie
     private var backedUp: [String: Double] = [:]
     private var columns = columnChoices[0]
 
-    init() {
+    init(remote: RemoteLibrary) {
+        self.remote = remote
         super.init(collectionViewLayout: Self.layout(columns: Self.columnChoices[0]))
     }
 
@@ -48,7 +50,7 @@ final class PhotoGridViewController: UICollectionViewController, UICollectionVie
             collectionView.reloadData()
         } else {
             for case let cell as PhotoCell in collectionView.visibleCells {
-                cell.isBackedUp = cell.assetIdentifier.map { backedUp[$0] != nil } ?? false
+                cell.updateBadge(backedUp: backedUp)
             }
         }
     }
@@ -106,9 +108,14 @@ final class PhotoGridViewController: UICollectionViewController, UICollectionVie
     ) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(
             withReuseIdentifier: PhotoCell.reuseIdentifier, for: indexPath) as! PhotoCell
-        let asset = timeline.assets.object(at: timeline.index(at: indexPath))
-        cell.show(asset, size: thumbnailSize, manager: imageManager, options: thumbnailOptions)
-        cell.isBackedUp = backedUp[asset.localIdentifier] != nil
+        let item = timeline.item(at: timeline.index(at: indexPath))
+        switch item {
+        case .local(let asset):
+            cell.show(asset, size: thumbnailSize, manager: imageManager, options: thumbnailOptions)
+        case .remote(let photo):
+            cell.show(photo, from: remote)
+        }
+        cell.updateBadge(backedUp: backedUp)
         return cell
     }
 
@@ -125,6 +132,9 @@ final class PhotoGridViewController: UICollectionViewController, UICollectionVie
         imageManager.startCachingImages(
             for: assets(at: indexPaths), targetSize: thumbnailSize, contentMode: .aspectFill,
             options: thumbnailOptions)
+        for case .remote(let photo) in items(at: indexPaths) {
+            Task { await remote.thumbnail(for: photo) }
+        }
     }
 
     func collectionView(_ collectionView: UICollectionView, cancelPrefetchingForItemsAt indexPaths: [IndexPath]) {
@@ -134,31 +144,35 @@ final class PhotoGridViewController: UICollectionViewController, UICollectionVie
     }
 
     /// Prefetching may still ask about positions that a deletion has just removed.
-    private func assets(at indexPaths: [IndexPath]) -> [PHAsset] {
+    private func items(at indexPaths: [IndexPath]) -> [PhotoItem] {
         indexPaths.compactMap { indexPath in
             guard timeline.months.indices.contains(indexPath.section) else { return nil }
             let index = timeline.index(at: indexPath)
-            return index < timeline.assets.count ? timeline.assets.object(at: index) : nil
+            return index < timeline.count ? timeline.item(at: index) : nil
         }
+    }
+
+    private func assets(at indexPaths: [IndexPath]) -> [PHAsset] {
+        items(at: indexPaths).compactMap { if case .local(let asset) = $0 { asset } else { nil } }
     }
 
     // MARK: - Viewer
 
     override func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        let viewer = PhotoViewerController(assets: timeline.assets, index: timeline.index(at: indexPath))
+        let viewer = PhotoViewerController(
+            timeline: timeline, index: timeline.index(at: indexPath), remote: remote)
         let navigation = UINavigationController(rootViewController: viewer)
         navigation.modalPresentationStyle = .fullScreen
         navigation.preferredTransition = .zoom { [weak self, weak viewer] _ in
-            guard let asset = viewer?.currentAsset else { return nil }
-            return self?.thumbnail(for: asset)
+            guard let item = viewer?.currentItem else { return nil }
+            return self?.thumbnail(for: item)
         }
         present(navigation, animated: true)
     }
 
     /// The thumbnail the viewer shrinks back to, after scrolling to it if needed.
-    private func thumbnail(for asset: PHAsset) -> UIView? {
-        let index = timeline.assets.index(of: asset)
-        guard index != NSNotFound, let indexPath = timeline.indexPath(for: index) else { return nil }
+    private func thumbnail(for item: PhotoItem) -> UIView? {
+        guard let index = timeline.index(of: item), let indexPath = timeline.indexPath(for: index) else { return nil }
         if collectionView.cellForItem(at: indexPath) == nil {
             collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
             collectionView.layoutIfNeeded()

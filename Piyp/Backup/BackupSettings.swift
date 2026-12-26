@@ -46,7 +46,7 @@ final class BackupSettings {
         BackupEngine.Options(includesVideos: includesVideos, allowsCellular: allowsCellular)
     }
 
-    func makeStore() -> (any RemoteStore)? {
+    func makeStore(allowsCellular: Bool) -> (any RemoteStore)? {
         guard let account, let parentFolder, let password = Keychain.password(for: account) else { return nil }
         let client = WebDAVClient(
             account: account, password: password, transport: URLSessionTransport(allowsCellular: allowsCellular))

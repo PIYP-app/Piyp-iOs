@@ -116,5 +116,12 @@ struct LiveWebDAVTests {
         #expect(try await store.upload(file) { _ in } == .uploaded)
         #expect(try await store.upload(file) { _ in } == .alreadyPresent)
         #expect(try await client.subfolders(of: url).map(\.name).contains("Piyp"))
+
+        #expect(try await store.files(in: file.folder).contains(RemoteFile(name: file.name, size: file.size)))
+        let path = file.folder + [file.name]
+        #expect(try await store.read(path, range: 36..<72) == Data(content.utf8.prefix(36)))
+        let copy = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try await store.download(path, to: copy)
+        #expect(try Data(contentsOf: copy) == Data(content.utf8))
     }
 }

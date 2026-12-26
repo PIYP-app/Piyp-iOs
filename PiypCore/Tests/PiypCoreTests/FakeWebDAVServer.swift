@@ -14,6 +14,9 @@ actor FakeWebDAVServer: HTTPTransport {
 
     private(set) var files: [String: Data] = [:]
     private(set) var folders: Set<String> = ["/", "/Private"]
+    /// False stands for a server that ignores the `Range` header.
+    var supportsRanges = true
+    private(set) var bytesRead = 0
     private(set) var requests: [String] = []
     private var faults: [String: [Fault]] = [:]
     private let authorization = "Basic " + Data("alex@example.com:secret".utf8).base64EncodedString()
@@ -21,6 +24,17 @@ actor FakeWebDAVServer: HTTPTransport {
     /// Applies `fault` to the next request that uses this method. Several faults are queued.
     func inject(_ fault: Fault, on method: String) {
         faults[method, default: []].append(fault)
+    }
+
+    func disableRanges() { supportsRanges = false }
+
+    func resetCounters() { (requests, bytesRead) = ([], 0) }
+
+    func download(_ request: URLRequest) async throws -> (URL, HTTPURLResponse) {
+        let (data, response) = try await send(request, body: nil)
+        let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try data.write(to: url)
+        return (url, response)
     }
 
     func count(_ method: String) -> Int {
@@ -62,6 +76,16 @@ actor FakeWebDAVServer: HTTPTransport {
             if parent == "/" { return answer(request, 403) }
             folders.insert(path)
             return answer(request, 201)
+        case "GET":
+            guard let data = files[path] else { return answer(request, 404) }
+            guard supportsRanges, let range = request.value(forHTTPHeaderField: "Range") else {
+                bytesRead += data.count
+                return answer(request, 200, data)
+            }
+            let bounds = range.dropFirst("bytes=".count).split(separator: "-").map { Int($0)! }
+            guard bounds[1] < data.count else { return answer(request, 416) }
+            bytesRead += bounds[1] - bounds[0] + 1
+            return answer(request, 206, data.subdata(in: bounds[0]..<(bounds[1] + 1)))
         case "PUT":
             guard folders.contains(parent) else { return answer(request, 409) }
             guard case .file(let url, let progress) = body else { return answer(request, 400) }

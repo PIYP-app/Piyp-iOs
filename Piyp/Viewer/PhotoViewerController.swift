@@ -1,4 +1,5 @@
 import Photos
+import PiypCore
 import SwiftUI
 import UIKit
 
@@ -6,21 +7,26 @@ import UIKit
 final class PhotoViewerController: UIViewController, UIPageViewControllerDataSource, UIPageViewControllerDelegate,
     PHPhotoLibraryChangeObserver
 {
-    private(set) var currentAsset: PHAsset
-    private var assets: PHFetchResult<PHAsset>
+    private(set) var currentItem: PhotoItem
+    private var timeline: PhotoTimeline
+    private let remote: RemoteLibrary
     private let pages = UIPageViewController(
         transitionStyle: .scroll, navigationOrientation: .horizontal, options: [.interPageSpacing: 16])
     private var isChromeHidden = false
 
     private lazy var favoriteButton = UIBarButtonItem(
         image: nil, primaryAction: UIAction { [weak self] _ in self?.toggleFavorite() })
+    private lazy var deleteButton = UIBarButtonItem(
+        title: "Supprimer", image: UIImage(systemName: "trash"),
+        primaryAction: UIAction { [weak self] _ in self?.delete() })
     private lazy var shareButton = UIBarButtonItem(
         title: "Partager", image: UIImage(systemName: "square.and.arrow.up"),
         primaryAction: UIAction { [weak self] _ in self?.share() })
 
-    init(assets: PHFetchResult<PHAsset>, index: Int) {
-        self.assets = assets
-        currentAsset = assets.object(at: index)
+    init(timeline: PhotoTimeline, index: Int, remote: RemoteLibrary) {
+        self.timeline = timeline
+        self.remote = remote
+        currentItem = timeline.item(at: index)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -50,13 +56,11 @@ final class PhotoViewerController: UIViewController, UIPageViewControllerDataSou
                 title: "Informations", image: UIImage(systemName: "info.circle"),
                 primaryAction: UIAction { [weak self] _ in self?.showInformation() }),
             .flexibleSpace(),
-            UIBarButtonItem(
-                title: "Supprimer", image: UIImage(systemName: "trash"),
-                primaryAction: UIAction { [weak self] _ in self?.delete() }),
+            deleteButton,
         ]
         navigationController?.isToolbarHidden = false
 
-        show(currentAsset, direction: .forward, animated: false)
+        show(currentItem, direction: .forward, animated: false)
         PHPhotoLibrary.shared().register(self)
     }
 
@@ -65,27 +69,33 @@ final class PhotoViewerController: UIViewController, UIPageViewControllerDataSou
 
     // MARK: - Pages
 
-    private func page(for asset: PHAsset) -> PhotoPageController {
-        PhotoPageController(asset: asset) { [weak self] in self?.toggleChrome() }
+    private func page(for item: PhotoItem) -> PhotoPageController {
+        PhotoPageController(item: item, remote: remote) { [weak self] in self?.toggleChrome() }
     }
 
-    private func show(_ asset: PHAsset, direction: UIPageViewController.NavigationDirection, animated: Bool) {
-        pages.setViewControllers([page(for: asset)], direction: direction, animated: animated)
-        didShow(asset)
+    private func show(_ item: PhotoItem, direction: UIPageViewController.NavigationDirection, animated: Bool) {
+        pages.setViewControllers([page(for: item)], direction: direction, animated: animated)
+        didShow(item)
     }
 
-    private func didShow(_ asset: PHAsset) {
-        currentAsset = asset
-        navigationItem.title = asset.creationDate?.formatted(date: .long, time: .shortened)
-        favoriteButton.title = asset.isFavorite ? "Retirer des favoris" : "Ajouter aux favoris"
-        favoriteButton.image = UIImage(systemName: asset.isFavorite ? "heart.fill" : "heart")
+    private func didShow(_ item: PhotoItem) {
+        currentItem = item
+        navigationItem.title = item.date?.formatted(date: .long, time: .shortened)
+        var isFavorite = false
+        var isLocal = false
+        if case .local(let asset) = item { (isFavorite, isLocal) = (asset.isFavorite, true) }
+        favoriteButton.title = isFavorite ? "Retirer des favoris" : "Ajouter aux favoris"
+        favoriteButton.image = UIImage(systemName: isFavorite ? "heart.fill" : "heart")
+        // Piyp never changes what is on the server.
+        favoriteButton.isEnabled = isLocal
+        deleteButton.isEnabled = isLocal
     }
 
     private func neighbor(of controller: UIViewController, offset: Int) -> UIViewController? {
-        guard let page = controller as? PhotoPageController else { return nil }
-        let index = assets.index(of: page.asset)
-        guard index != NSNotFound, (0..<assets.count).contains(index + offset) else { return nil }
-        return self.page(for: assets.object(at: index + offset))
+        guard let page = controller as? PhotoPageController, let index = timeline.index(of: page.item),
+              (0..<timeline.count).contains(index + offset)
+        else { return nil }
+        return self.page(for: timeline.item(at: index + offset))
     }
 
     func pageViewController(
@@ -105,7 +115,7 @@ final class PhotoViewerController: UIViewController, UIPageViewControllerDataSou
         previousViewControllers: [UIViewController], transitionCompleted completed: Bool
     ) {
         guard completed, let page = controller.viewControllers?.first as? PhotoPageController else { return }
-        didShow(page.asset)
+        didShow(page.item)
     }
 
     private func toggleChrome() {
@@ -122,39 +132,42 @@ final class PhotoViewerController: UIViewController, UIPageViewControllerDataSou
     // MARK: - Library changes
 
     nonisolated func photoLibraryDidChange(_ change: PHChange) {
-        Task { @MainActor in apply(change) }
+        Task { @MainActor in await apply(change) }
     }
 
-    private func apply(_ change: PHChange) {
-        guard let details = change.changeDetails(for: assets) else { return }
-        let previousIndex = assets.index(of: currentAsset)
-        assets = details.fetchResultAfterChanges
-        let index = assets.index(of: currentAsset)
-        if index != NSNotFound {
-            let updated = assets.object(at: index)
-            if updated.modificationDate != currentAsset.modificationDate, updated.isFavorite == currentAsset.isFavorite {
-                show(updated, direction: .forward, animated: false)
-            } else {
+    private func apply(_ change: PHChange) async {
+        guard let details = change.changeDetails(for: timeline.assets) else { return }
+        let previousIndex = timeline.index(of: currentItem)
+        timeline = await PhotoTimeline.make(assets: details.fetchResultAfterChanges, remote: timeline.remote)
+
+        if let index = timeline.index(of: currentItem) {
+            let updated = timeline.item(at: index)
+            switch (currentItem, updated) {
+            case (.local(let old), .local(let new))
+            where old.modificationDate == new.modificationDate || old.isFavorite != new.isFavorite:
                 didShow(updated)
+            default:
+                // Edited, or deleted from the iPhone but still on the server.
+                show(updated, direction: .forward, animated: false)
             }
-        } else if assets.count == 0 || previousIndex == NSNotFound {
-            dismiss(animated: true)
+        } else if let previousIndex, timeline.count > 0 {
+            // Deleted: move on to the photo that took its place.
+            show(timeline.item(at: min(previousIndex, timeline.count - 1)), direction: .forward, animated: true)
         } else {
-            // The photo was deleted: move on to the one that took its place.
-            show(assets.object(at: min(previousIndex, assets.count - 1)), direction: .forward, animated: true)
+            dismiss(animated: true)
         }
     }
 
     // MARK: - Actions
 
     private func toggleFavorite() {
-        let asset = currentAsset
+        guard case .local(let asset) = currentItem else { return }
         perform { PHAssetChangeRequest(for: asset).isFavorite = !asset.isFavorite }
     }
 
     /// iOS asks for confirmation itself and keeps the photo in "Recently Deleted" for 30 days.
     private func delete() {
-        let asset = currentAsset
+        guard case .local(let asset) = currentItem else { return }
         perform { PHAssetChangeRequest.deleteAssets([asset] as NSArray) }
     }
 
@@ -171,13 +184,16 @@ final class PhotoViewerController: UIViewController, UIPageViewControllerDataSou
     }
 
     private func share() {
-        let asset = currentAsset
+        let item = currentItem
         shareButton.isEnabled = false
         Task {
             defer { shareButton.isEnabled = true }
             do {
                 let folder = URL.temporaryDirectory.appending(path: "Share/\(UUID().uuidString)")
-                let url = try await AssetExporter.exportCurrentVersion(of: asset, to: folder)
+                let url = switch item {
+                case .local(let asset): try await AssetExporter.exportCurrentVersion(of: asset, to: folder)
+                case .remote(let photo): try await remote.original(of: photo)
+                }
                 let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
                 activity.completionWithItemsHandler = { _, _, _, _ in
                     try? FileManager.default.removeItem(at: folder)
@@ -191,7 +207,7 @@ final class PhotoViewerController: UIViewController, UIPageViewControllerDataSou
     }
 
     private func showInformation() {
-        let sheet = UIHostingController(rootView: PhotoInformationView(asset: currentAsset))
+        let sheet = UIHostingController(rootView: PhotoInformationView(item: currentItem, remote: remote))
         sheet.sheetPresentationController?.detents = [.medium(), .large()]
         sheet.sheetPresentationController?.prefersGrabberVisible = true
         present(sheet, animated: true)
