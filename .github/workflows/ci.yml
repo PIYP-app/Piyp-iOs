@@ -36,6 +36,9 @@ jobs:
         run: swift test --package-path PiypCore
         env:
           PIYP_WEBDAV_URL: http://127.0.0.1:8088/
+      - name: Show the log of the WebDAV server
+        if: failure()
+        run: tail -n 100 "$RUNNER_TEMP/dav.log"
 
   app:
     name: App
@@ -99,6 +102,9 @@ jobs:
               -resultBundlePath build/$tests.xcresult || status=$?
           done
           exit $status
+      - name: Show the log of the WebDAV server
+        if: failure()
+        run: tail -n 100 "$RUNNER_TEMP/dav.log"
       - name: Export screenshots
         if: always() && steps.test.outcome != 'skipped'
         run: xcrun xcresulttool export attachments --path build/PiypUITests.xcresult --output-path build/screenshots
