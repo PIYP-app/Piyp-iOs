@@ -170,7 +170,7 @@ final class BackupEngine {
         var remaining = pending.makeIterator()
         var consecutiveFailures = 0
         try await withThrowingTaskGroup(of: (AssetVersion, Result<RemoteCatalog.NewPhoto?, any Error>).self) { group in
-            func startNext() throws {
+            @MainActor func startNext() throws {
                 guard let asset = remaining.next() else { return }
                 try checkNetwork(options)
                 uploadFractions[asset.id] = 0

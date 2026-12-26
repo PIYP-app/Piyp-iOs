@@ -56,6 +56,7 @@ jobs:
           xcodebuild build-for-testing -project Piyp.xcodeproj -scheme Piyp -destination "id=$UDID" \
             -derivedDataPath build -quiet CODE_SIGNING_ALLOWED=NO
       - name: Test
+        id: test
         run: |
           xcrun simctl bootstatus "$UDID"
           xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Piyp.app
@@ -63,10 +64,10 @@ jobs:
           xcodebuild test-without-building -project Piyp.xcodeproj -scheme Piyp -destination "id=$UDID" \
             -derivedDataPath build -parallel-testing-enabled NO -resultBundlePath build/Tests.xcresult
       - name: Export screenshots
-        if: always()
+        if: always() && steps.test.outcome != 'skipped'
         run: xcrun xcresulttool export attachments --path build/Tests.xcresult --output-path build/screenshots
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && steps.test.outcome != 'skipped'
         with:
           name: screenshots
           path: build/screenshots
