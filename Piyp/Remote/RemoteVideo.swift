@@ -44,22 +44,20 @@ final class RemoteVideo: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sen
 
         let end = data.requestsAllDataToEndOfResource
             ? file.size : min(file.size, data.requestedOffset + Int64(data.requestedLength))
-        nonisolated(unsafe) let pending = request
-        nonisolated(unsafe) let output = data
         let key = ObjectIdentifier(request)
         tasks[key] = Task { [file, store, queue] in
             do {
-                var offset = output.requestedOffset
+                var offset = data.requestedOffset
                 while offset < end {
                     let piece = offset..<min(end, offset + Self.pieceSize)
                     let bytes = try await store.read(file.path, range: piece)
                     try Task.checkCancellation()
-                    output.respond(with: bytes)
+                    data.respond(with: bytes)
                     offset = piece.upperBound
                 }
-                pending.finishLoading()
+                request.finishLoading()
             } catch {
-                if !Task.isCancelled { pending.finishLoading(with: error) }
+                if !Task.isCancelled { request.finishLoading(with: error) }
             }
             queue.async { self.tasks[key] = nil }
         }

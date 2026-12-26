@@ -53,7 +53,7 @@ struct PhotoInformationView: View {
     private var fileName: String? {
         switch item {
         case .local(let asset): return PHAssetResource.assetResources(for: asset).first?.originalFilename
-        case .remote(let photo): return photo.displayFile?.path.last
+        case .remote(let photo): return photo.displayFile?.path.name
         }
     }
 
