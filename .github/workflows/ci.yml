@@ -54,7 +54,7 @@ jobs:
       - name: Build
         run: |
           xcodebuild build-for-testing -project Piyp.xcodeproj -scheme Piyp -destination "id=$UDID" \
-            -derivedDataPath build -quiet CODE_SIGNING_ALLOWED=NO
+            -derivedDataPath build -quiet
       - name: Test
         id: test
         run: |
@@ -63,11 +63,17 @@ jobs:
           xcrun simctl addmedia "$UDID" build/samples/*.JPG
           xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Piyp.app
           xcrun simctl privacy "$UDID" grant photos app.piyp.ios
-          xcodebuild test-without-building -project Piyp.xcodeproj -scheme Piyp -destination "id=$UDID" \
-            -derivedDataPath build -parallel-testing-enabled NO -resultBundlePath build/Tests.xcresult
+          # The UI tests come first: they accept the photo access prompt if the grant did not hold.
+          status=0
+          for tests in PiypUITests PiypTests; do
+            xcodebuild test-without-building -project Piyp.xcodeproj -scheme Piyp -destination "id=$UDID" \
+              -derivedDataPath build -parallel-testing-enabled NO -only-testing:$tests \
+              -resultBundlePath build/$tests.xcresult || status=$?
+          done
+          exit $status
       - name: Export screenshots
         if: always() && steps.test.outcome != 'skipped'
-        run: xcrun xcresulttool export attachments --path build/Tests.xcresult --output-path build/screenshots
+        run: xcrun xcresulttool export attachments --path build/PiypUITests.xcresult --output-path build/screenshots
       - name: Print small screenshots
         if: always() && steps.test.outcome != 'skipped'
         run: |

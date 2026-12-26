@@ -136,7 +136,7 @@ struct BackupEngineTests {
         #expect(engine.backedUp.isEmpty)
     }
 
-    @Test func givesUpAfterRepeatedFailuresOrReportsThem() async {
+    @Test func reportsPhotosThatCouldNotBeSaved() async {
         let engine = makeEngine(MemoryStore(failingWith: .server(status: 500)))
         engine.start()
         await engine.waitUntilFinished()

@@ -108,7 +108,11 @@ private struct PhotoMap: UIViewRepresentable {
                 let isFirstLoad = map.annotations.isEmpty
                 map.removeAnnotations(map.annotations)
                 map.addAnnotations(located.map { PhotoAnnotation($0, remote: remote) })
-                if isFirstLoad { map.showAnnotations(map.annotations, animated: false) }
+                // Starts around the latest photo: a whole life of travels does not fit on a phone screen.
+                if isFirstLoad, let latest = located.first {
+                    map.region = MKCoordinateRegion(
+                        center: latest.coordinate, latitudinalMeters: 500_000, longitudinalMeters: 500_000)
+                }
             }
         }
 
