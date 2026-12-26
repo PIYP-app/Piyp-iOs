@@ -23,17 +23,13 @@ jobs:
       ARCHIVE: build/Piyp.xcarchive
     steps:
       - uses: actions/checkout@v4
-      - name: Check the secrets
+      - name: Check the key, the app and the team
         if: github.event_name == 'workflow_dispatch'
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
-        run: |
-          for name in ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY; do
-            [ -n "${!name}" ] || { echo "::error::Add the $name secret in Settings > Secrets and variables > Actions."; missing=1; }
-          done
-          exit ${missing:-0}
+        run: swift Scripts/check-app-store-connect.swift app.piyp.ios "$TEAM"
       # Signing the archive here would create a new development certificate on every run, because each
       # run gets a new Mac. The archive gets a local signature, which only carries the entitlements,
       # and the export below replaces it with the App Store one.
