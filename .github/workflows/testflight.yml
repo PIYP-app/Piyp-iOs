@@ -1,0 +1,79 @@
+name: TestFlight
+
+# Started by hand, it sends the app to TestFlight. On a pull request, it only checks that the app
+# can still be archived for a real iPhone, without reading any secret.
+on:
+  workflow_dispatch:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testflight-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  testflight:
+    name: TestFlight
+    runs-on: macos-26
+    timeout-minutes: 40
+    env:
+      TEAM: H3XQMYT5R6
+      ARCHIVE: build/Piyp.xcarchive
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the secrets
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: |
+          for name in ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY; do
+            [ -n "${!name}" ] || { echo "::error::Add the $name secret in Settings > Secrets and variables > Actions."; missing=1; }
+          done
+          exit ${missing:-0}
+      # Signing the archive here would create a new development certificate on every run, because each
+      # run gets a new Mac. The archive gets a local signature, which only carries the entitlements,
+      # and the export below replaces it with the App Store one.
+      - name: Archive
+        run: |
+          xcodebuild archive -project Piyp.xcodeproj -scheme Piyp -destination 'generic/platform=iOS' \
+            -archivePath "$ARCHIVE" -derivedDataPath build/derived -quiet \
+            CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=${{ github.run_number }}.${{ github.run_attempt }}
+          app="$ARCHIVE/Products/Applications/Piyp.app"
+          id=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")
+          plutil -create xml1 build/entitlements.plist
+          plutil -insert application-identifier -string "$TEAM.$id" build/entitlements.plist
+          /usr/libexec/PlistBuddy -c "Add :com.apple.developer.team-identifier string $TEAM" build/entitlements.plist
+          codesign --force --sign - --entitlements build/entitlements.plist --generate-entitlement-der "$app"
+          codesign --verify --strict "$app"
+          codesign --display --entitlements - "$app"
+      - name: Upload
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: |
+          key="$RUNNER_TEMP/asc.p8"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s\n' "$ASC_PRIVATE_KEY" > "$key")
+          cat > build/export.plist <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$TEAM</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict>
+          </plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath "$ARCHIVE" -exportOptionsPlist build/export.plist \
+            -exportPath build/export -allowProvisioningUpdates \
+            -authenticationKeyPath "$key" -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"

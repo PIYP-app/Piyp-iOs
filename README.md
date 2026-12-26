@@ -24,6 +24,20 @@ Il faut Xcode 26 ou plus récent, et un iPhone sous iOS 26.
 2. Dans *Signing & Capabilities*, choisis ton équipe.
 3. Branche l'iPhone et lance.
 
+## Envoyer sur TestFlight, sans Mac
+
+Le workflow [TestFlight](.github/workflows/testflight.yml) compile, signe et envoie l'app depuis GitHub.
+
+1. Sur [developer.apple.com](https://developer.apple.com/account/resources/identifiers/list), crée
+   l'App ID explicite `app.piyp.ios`. L'équipe doit être celle du projet, `H3XQMYT5R6`.
+2. Dans [App Store Connect](https://appstoreconnect.apple.com/apps), crée une app iOS avec cet identifiant.
+3. Dans *Utilisateurs et accès > Intégrations > API App Store Connect*, crée une clé d'équipe avec le
+   rôle Admin, nécessaire à la signature gérée par Apple.
+4. Dans les secrets Actions du dépôt, ajoute `ASC_KEY_ID`, `ASC_ISSUER_ID` et `ASC_PRIVATE_KEY`
+   (le contenu entier du fichier `.p8`). Ne mets cette clé nulle part ailleurs.
+5. Dans l'onglet *Actions*, lance *TestFlight* depuis `main`.
+6. Dans l'onglet *TestFlight* de l'app, crée un groupe de test interne et ajoute-toi.
+
 ## Connecter un kDrive
 
 1. Repère l'ID du kDrive : c'est le nombre après `/drive/` dans son adresse web.
