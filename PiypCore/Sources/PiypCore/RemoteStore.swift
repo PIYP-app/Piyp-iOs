@@ -98,13 +98,14 @@ public enum RemoteStoreError: Error, Equatable {
     case storageFull
     case emptyFile
     case notWebDAV
+    case folderInUse
     case verificationFailed(name: String)
     case server(status: Int)
 
     /// The next file would fail the same way, so the whole backup has to stop.
     public var stopsBackup: Bool {
         switch self {
-        case .notSignedIn, .accessDenied, .storageFull, .notWebDAV: true
+        case .notSignedIn, .accessDenied, .storageFull, .notWebDAV, .folderInUse: true
         case .emptyFile, .verificationFailed, .server: false
         }
     }
@@ -118,6 +119,7 @@ extension RemoteStoreError: LocalizedError {
         case .storageFull: "L'espace de stockage distant est plein."
         case .emptyFile: "Le fichier exporté est vide."
         case .notWebDAV: "Cette adresse ne répond pas en WebDAV."
+        case .folderInUse: "Un dossier de ce nom contient déjà autre chose. Choisis un autre nom."
         case .verificationFailed(let name): "La copie distante de \(name) est incomplète."
         case .server(let status): "Erreur du serveur (code \(status))."
         }

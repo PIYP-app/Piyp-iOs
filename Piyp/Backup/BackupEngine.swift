@@ -106,6 +106,12 @@ final class BackupEngine: BackgroundWork {
         }
     }
 
+    /// To call after the backup folder has moved on the server.
+    func moveHistory(from old: String, to new: String) async throws {
+        try await openLedger().move(from: old, to: new)
+        await loadHistory()
+    }
+
     func start() {
         guard run == nil else { return }
         status = .preparing

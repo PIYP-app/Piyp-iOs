@@ -9,6 +9,7 @@ struct BackupView: View {
     @State private var isConnecting = false
     @State private var isAddingFolder = false
     @State private var isConfirmingDisconnection = false
+    @State private var isMovingFolder = false
 
     var body: some View {
         @Bindable var settings = settings
@@ -39,6 +40,7 @@ struct BackupView: View {
         }
         .sheet(isPresented: $isConnecting) { ConnectionView() }
         .sheet(isPresented: $isAddingFolder) { SourceFolderView() }
+        .sheet(isPresented: $isMovingFolder) { MoveFolderView() }
     }
 
     private var introduction: some View {
@@ -162,8 +164,10 @@ struct BackupView: View {
         Section("Stockage") {
             LabeledContent("Compte", value: settings.account?.username ?? "")
             LabeledContent("Serveur", value: settings.account?.serverURL.host() ?? "")
-            if let folder = settings.parentFolder {
-                LabeledContent("Dossier", value: (folder + ["Piyp"]).joined(separator: "/"))
+            if let folder = settings.workFolder {
+                LabeledContent("Dossier de travail", value: folder.joined(separator: "/"))
+                Button("Renommer ou déplacer ce dossier") { isMovingFolder = true }
+                    .disabled(engine.isRunning || remote.isRunning)
             }
             if remote.isSyncing {
                 LabeledContent("Photos sur le serveur") { ProgressView() }

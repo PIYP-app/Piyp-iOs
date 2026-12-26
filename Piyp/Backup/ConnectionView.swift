@@ -1,17 +1,23 @@
 import PiypCore
 import SwiftUI
 
-/// Asks for the account, then lets the person pick a folder on the server.
+/// Asks for the account, then where the photos are, then where Piyp may keep its own files.
 struct ConnectionView: View {
+    private enum Step: Hashable {
+        case photos([String])
+        case workFolder
+        case parent([String])
+    }
+
     private struct Connection {
         let account: WebDAVAccount
         let password: String
 
-        func store(parent: [String]) -> WebDAVStore {
+        func store(folder: [String]) -> WebDAVStore {
             // The person is waiting in front of the screen, so any network will do.
             let transport = URLSessionTransport(allowsCellular: true)
             return WebDAVStore(
-                client: WebDAVClient(account: account, password: password, transport: transport), parent: parent)
+                client: WebDAVClient(account: account, password: password, transport: transport), folder: folder)
         }
     }
 
@@ -25,7 +31,9 @@ struct ConnectionView: View {
     @State private var message: String?
     @State private var isBusy = false
     @State private var connection: Connection?
-    @State private var path: [[String]] = []
+    @State private var path: [Step] = []
+    @State private var photosFolder: [String]?
+    @State private var workFolder = WorkFolder()
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -67,18 +75,44 @@ struct ConnectionView: View {
                     }
                 }
             }
-            .navigationDestination(for: [String].self) { folder in
-                if let connection {
-                    FolderPicker(
-                        folder: folder, store: connection.store(parent: []),
-                        explanation: """
-                            Piyp crée un dossier « Piyp » à l'endroit choisi et range les photos par année \
-                            et par mois.
-                            """
-                    ) {
-                        try await choose(folder, for: connection)
-                    }
+            .navigationDestination(for: Step.self) { step in
+                if let connection { destination(step, connection) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func destination(_ step: Step, _ connection: Connection) -> some View {
+        switch step {
+        case .photos(let folder):
+            FolderPicker(
+                folder: folder, store: connection.store(folder: []),
+                explanation: "Choisis le dossier qui contient déjà tes photos. Piyp les affiche sans rien y changer.",
+                step: { .photos($0) }
+            ) {
+                photosFolder = folder
+                path.append(.workFolder)
+            }
+            .safeAreaInset(edge: .bottom) {
+                Button("Je n'ai pas encore de photos ici") {
+                    photosFolder = nil
+                    path.append(.workFolder)
                 }
+                .buttonStyle(.glass)
+                .padding()
+            }
+        case .workFolder:
+            WorkFolderForm(workFolder: $workFolder, parentStep: Step.parent([]), actionTitle: "Terminer") {
+                try await finish(connection)
+            }
+        case .parent(let folder):
+            FolderPicker(
+                folder: folder, store: connection.store(folder: []),
+                explanation: "Piyp créera son dossier de travail à l'intérieur de celui que tu choisis.",
+                step: { .parent($0) }
+            ) {
+                workFolder.parent = folder
+                path.removeAll { if case .parent = $0 { true } else { false } }
             }
         }
     }
@@ -92,19 +126,22 @@ struct ConnectionView: View {
         defer { isBusy = false }
         let connection = Connection(account: account, password: password)
         do {
-            _ = try await connection.store(parent: []).contents(of: .server([]))
+            let entries = try await connection.store(folder: []).contents(of: .server([]))
+            // The personal folder of a kDrive. Its top level is not a place to create folders.
+            workFolder.parent = entries.contains { $0.isFolder && $0.name == "Private" } ? ["Private"] : []
             message = nil
             self.connection = connection
-            path = [[]]
+            path = [.photos([])]
         } catch {
             message = error.localizedDescription
         }
     }
 
-    private func choose(_ folder: [String], for connection: Connection) async throws {
-        // Creates the "Piyp" folder now, so that a read-only folder is refused here and not at night.
-        try await connection.store(parent: folder).prepare()
-        try settings.connect(connection.account, password: connection.password, parentFolder: folder)
+    private func finish(_ connection: Connection) async throws {
+        // Creates the folder now, so that a read-only place is refused here and not at night.
+        try await connection.store(folder: workFolder.path).adopt()
+        try settings.connect(connection.account, password: connection.password, workFolder: workFolder.path)
+        settings.sourceFolders = photosFolder.map { [$0] } ?? []
         await engine.loadHistory()
         Task { await remote.refresh() }
         dismiss()

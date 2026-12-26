@@ -39,7 +39,8 @@ jobs:
 
   app:
     name: App
-    runs-on: macos-26-intel
+    # The simulator is too slow on Intel Macs, which have no graphics acceleration here.
+    runs-on: macos-26
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4

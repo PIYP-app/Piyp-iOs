@@ -13,7 +13,7 @@ private func makeClient(_ transport: any HTTPTransport, password: String = "secr
 }
 
 private func makeStore(_ transport: any HTTPTransport) -> WebDAVStore {
-    WebDAVStore(client: makeClient(transport), parent: ["Private"], backoff: backoff)
+    WebDAVStore(client: makeClient(transport), folder: ["Private", "Piyp"], backoff: backoff)
 }
 
 private func makeFile(_ content: String = "a photo", name: String = "photo 1é.heic") throws -> BackupFile {
@@ -84,7 +84,7 @@ private func makeFile(_ content: String = "a photo", name: String = "photo 1é.h
     }
 
     @Test func prepareFailsWhereTheAccountCannotWrite() async {
-        let store = WebDAVStore(client: makeClient(FakeWebDAVServer()), parent: [], backoff: backoff)
+        let store = WebDAVStore(client: makeClient(FakeWebDAVServer()), folder: ["Piyp"], backoff: backoff)
         await #expect(throws: RemoteStoreError.accessDenied) { try await store.prepare() }
     }
 
@@ -108,9 +108,48 @@ private func makeFile(_ content: String = "a photo", name: String = "photo 1é.h
 
     @Test func reportsAWrongPassword() async {
         await #expect(throws: RemoteStoreError.notSignedIn) {
-            try await WebDAVStore(client: makeClient(FakeWebDAVServer(), password: "wrong"), parent: [], backoff: backoff)
+            try await WebDAVStore(client: makeClient(FakeWebDAVServer(), password: "wrong"), folder: ["Piyp"], backoff: backoff)
                 .contents(of: .server([]))
         }
+    }
+}
+
+@Suite struct BackupFolderTests {
+    private let photo = Data("a photo".utf8)
+
+    @Test func movesWithItsContent() async throws {
+        let server = FakeWebDAVServer()
+        let store = makeStore(server)
+        _ = try await store.upload(makeFile()) { _ in }
+        let moved = try await store.moving(to: ["Private", "Mes photos"])
+        #expect(await server.files == ["/Private/Mes photos/2026/12/photo 1é.heic": photo])
+        // The same relative path still works, and nothing is sent again.
+        #expect(try await moved.read(.backup(["2026", "12", "photo 1é.heic"]), range: nil) == photo)
+        #expect(try await moved.upload(makeFile()) { _ in } == .alreadyPresent)
+    }
+
+    @Test func movesOnceEvenIfTheAnswerIsLost() async throws {
+        let server = FakeWebDAVServer()
+        let store = makeStore(server)
+        _ = try await store.upload(makeFile()) { _ in }
+        await server.inject(.lostResponse, on: "MOVE")
+        await #expect(throws: URLError.self) { try await store.moving(to: ["Private", "B"]) }
+        _ = try await store.moving(to: ["Private", "B"])
+        #expect(await server.files.keys.sorted() == ["/Private/B/2026/12/photo 1é.heic"])
+    }
+
+    @Test func neverMixesWithOtherFiles() async throws {
+        let server = FakeWebDAVServer()
+        await server.place(photo, at: "/Private/Photos/a.jpg")
+        let store = makeStore(server)
+        _ = try await store.upload(makeFile()) { _ in }
+        await #expect(throws: RemoteStoreError.folderInUse) { try await store.moving(to: ["Private", "Photos"]) }
+        await #expect(throws: RemoteStoreError.folderInUse) {
+            try await WebDAVStore(client: makeClient(server), folder: ["Private", "Photos"], backoff: backoff).adopt()
+        }
+        // Its own folder is recognised after a reinstall.
+        try await makeStore(server).adopt()
+        #expect(await server.files.count == 2)
     }
 }
 
@@ -122,7 +161,7 @@ struct LiveWebDAVTests {
         let client = WebDAVClient(
             account: WebDAVAccount(serverURL: url, username: "piyp"), password: "secret",
             transport: URLSessionTransport(allowsCellular: true))
-        let store = WebDAVStore(client: client, parent: [], backoff: backoff)
+        let store = WebDAVStore(client: client, folder: ["Piyp"], backoff: backoff)
         // Larger than one network buffer, and different on each run.
         let content = String(repeating: UUID().uuidString, count: 100_000)
         let file = try makeFile(content, name: "photo 1é \(UUID().uuidString).heic")
@@ -140,5 +179,9 @@ struct LiveWebDAVTests {
         let copy = URL.temporaryDirectory.appending(path: UUID().uuidString)
         try await store.download(path, to: copy)
         #expect(try Data(contentsOf: copy) == Data(content.utf8))
+
+        let moved = try await store.moving(to: ["Moved \(UUID().uuidString)"])
+        #expect(try await moved.read(path, range: 36..<72) == Data(content.utf8.prefix(36)))
+        #expect(try await store.contents(of: .backup([])).isEmpty)
     }
 }

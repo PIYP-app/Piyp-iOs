@@ -64,5 +64,9 @@ import Testing
         let saved = try await reopened.backedUp(destination: "a")
         #expect(BackupPlan.pending(library: [asset], backedUp: saved).isEmpty)
         #expect(try await reopened.backedUp(destination: "b").isEmpty)
+
+        try await reopened.move(from: "a", to: "b")
+        #expect(try await reopened.backedUp(destination: "a").isEmpty)
+        #expect(try await reopened.backedUp(destination: "b") == saved)
     }
 }

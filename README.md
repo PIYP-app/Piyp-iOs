@@ -44,7 +44,10 @@ The [TestFlight](.github/workflows/testflight.yml) workflow builds, signs and up
 
 1. Find the ID of the kDrive: it is the number after `/drive/` in its web address.
 2. Create an application password in your Infomaniak account.
-3. In the *Sauvegarde* tab, enter the ID, your email and that password, then choose a folder.
+3. Tap *Connecter un stockage* and enter the ID, your email and that password.
+4. Choose the folder that already contains your photos, if there is one. Piyp only reads it.
+5. Choose the name and the place of the working folder, `Piyp` by default. It holds the thumbnails and the
+   backups. You can rename or move it later in the *Sauvegarde* tab. The paths below use the default name.
 
 WebDAV is not available with
 [some kSuite plans](https://www.infomaniak.com/fr/support/faq/2409/se-connecter-a-kdrive-par-webdav).
