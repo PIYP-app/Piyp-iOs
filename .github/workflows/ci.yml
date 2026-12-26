@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    name: PiypCore
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start a WebDAV server
+        run: |
+          python3 -m venv "$RUNNER_TEMP/dav"
+          "$RUNNER_TEMP/dav/bin/pip" install --quiet wsgidav cheroot
+          mkdir "$RUNNER_TEMP/files"
+          cat > "$RUNNER_TEMP/dav.json" <<JSON
+          {"host": "127.0.0.1", "port": 8088,
+           "provider_mapping": {"/": "$RUNNER_TEMP/files"},
+           "simple_dc": {"user_mapping": {"*": {"piyp": {"password": "secret"}}}},
+           "http_authenticator": {"accept_basic": true, "accept_digest": false, "default_to_digest": false}}
+          JSON
+          nohup "$RUNNER_TEMP/dav/bin/wsgidav" --config="$RUNNER_TEMP/dav.json" > "$RUNNER_TEMP/dav.log" 2>&1 &
+          curl --silent --retry 20 --retry-connrefused --retry-delay 1 --output /dev/null http://127.0.0.1:8088/
+      - name: Test
+        run: swift test --package-path PiypCore
+        env:
+          PIYP_WEBDAV_URL: http://127.0.0.1:8088/
+
+  app:
+    name: App
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start a simulator
+        run: |
+          xcodebuild -version
+          udid=$(xcrun simctl list devices available --json \
+            | jq -r '[.devices | to_entries[] | select(.key | contains("iOS-26")) | .value[] | select(.name == "iPhone 17")][-1].udid')
+          test "$udid" != null
+          echo "UDID=$udid" >> "$GITHUB_ENV"
+          xcrun simctl boot "$udid"
+      - name: Build
+        run: |
+          xcodebuild build-for-testing -project Piyp.xcodeproj -scheme Piyp -destination "id=$UDID" \
+            -derivedDataPath build -quiet
+      - name: Test
+        id: test
+        timeout-minutes: 20
+        run: |
+          xcrun simctl bootstatus "$UDID"
+          swift Scripts/make-sample-photos.swift build/samples
+          xcrun simctl addmedia "$UDID" build/samples/*.JPG
+          xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Piyp.app
+          xcrun simctl privacy "$UDID" grant photos app.piyp.ios
+          # The UI tests come first: they accept the photo access prompt if the grant did not hold.
+          status=0
+          for tests in PiypUITests PiypTests; do
+            xcodebuild test-without-building -project Piyp.xcodeproj -scheme Piyp -destination "id=$UDID" \
+              -derivedDataPath build -parallel-testing-enabled NO -only-testing:$tests \
+              -resultBundlePath build/$tests.xcresult || status=$?
+          done
+          exit $status
+      - name: Export screenshots
+        if: always() && steps.test.outcome != 'skipped'
+        run: xcrun xcresulttool export attachments --path build/PiypUITests.xcresult --output-path build/screenshots
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.test.outcome != 'skipped'
+        with:
+          name: screenshots
+          path: build/screenshots
