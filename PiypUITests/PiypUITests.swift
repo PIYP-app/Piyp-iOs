@@ -46,7 +46,11 @@ final class PiypUITests: XCTestCase {
 
     func testShowsPlaces() async throws {
         app.tabBars.buttons["Lieux"].tap()
-        XCTAssertTrue(app.maps["map"].waitForExistence(timeout: 60))
+        let photo = app.descendants(matching: .any)["map-photo"].firstMatch
+        if !photo.waitForExistence(timeout: 60) {
+            print(app.debugDescription)
+            XCTFail("No photo on the map")
+        }
         // Leaves the thumbnails time to appear on the map.
         try await Task.sleep(for: .seconds(8))
         capture("4-lieux")
@@ -62,7 +66,12 @@ final class PiypUITests: XCTestCase {
 
         // The photos first, then the folder of Piyp, which is not created among them.
         XCTAssertTrue(app.navigationBars["Choisir un dossier"].waitForExistence(timeout: 30))
-        app.cells.buttons["Private"].tap()
+        dismissPasswordPrompt()
+        capture("8-dossiers")
+        let folder = app.cells.buttons["Private"]
+        XCTAssertTrue(folder.waitForExistence(timeout: 15))
+        if !folder.isHittable { print(app.debugDescription) }
+        folder.tap()
         XCTAssertTrue(app.navigationBars["Private"].waitForExistence(timeout: 15))
         capture("8-photos-en-ligne")
         app.cells.buttons["Photos"].tap()
@@ -107,6 +116,22 @@ final class PiypUITests: XCTestCase {
         app.secureTextFields.firstMatch.tap()
         app.secureTextFields.firstMatch.typeText("secret")
         app.buttons["Continuer"].tap()
+    }
+
+    /// iOS may offer to save the password, on top of the app.
+    private func dismissPasswordPrompt() {
+        let refusal = NSPredicate(format: "label IN %@", ["Not Now", "Plus tard", "Pas maintenant"])
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let deadline = Date.now.addingTimeInterval(15)
+        while Date.now < deadline {
+            for owner in [app, springboard] {
+                let button = owner.buttons.matching(refusal).firstMatch
+                if button.exists {
+                    button.tap()
+                    return
+                }
+            }
+        }
     }
 
     private func text(containing part: String) -> XCUIElement {

@@ -74,7 +74,6 @@ private struct PhotoMap: UIViewRepresentable {
     func makeUIView(context: Context) -> MKMapView {
         let map = MKMapView()
         map.delegate = context.coordinator
-        map.accessibilityIdentifier = "map"
         for identifier in [
             MKMapViewDefaultAnnotationViewReuseIdentifier, MKMapViewDefaultClusterAnnotationViewReuseIdentifier,
         ] {
@@ -168,6 +167,10 @@ private final class PhotoAnnotationView: MKAnnotationView {
         countLabel.layer.cornerRadius = 9
         countLabel.clipsToBounds = true
         addSubview(countLabel)
+
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        accessibilityIdentifier = "map-photo"
         showAnnotation()
     }
 
@@ -183,6 +186,7 @@ private final class PhotoAnnotationView: MKAnnotationView {
         let cluster = annotation as? MKClusterAnnotation
         clusteringIdentifier = cluster == nil ? "photo" : nil
         countLabel.isHidden = cluster == nil
+        accessibilityLabel = cluster.map { "\($0.memberAnnotations.count.formatted()) photos" } ?? "Photo"
         if let cluster {
             countLabel.text = cluster.memberAnnotations.count.formatted()
             let width = countLabel.intrinsicContentSize.width + 12
