@@ -1,0 +1,120 @@
+import Foundation
+import Testing
+
+@testable import PiypCore
+
+private let server = URL(string: "https://123456.connect.kdrive.infomaniak.com/")!
+private let backoff = Backoff(maximumAttempts: 3) { _ in }
+
+private func makeClient(_ transport: any HTTPTransport, password: String = "secret") -> WebDAVClient {
+    WebDAVClient(
+        account: WebDAVAccount(serverURL: server, username: "alex@example.com"),
+        password: password, transport: transport)
+}
+
+private func makeStore(_ transport: any HTTPTransport) -> WebDAVStore {
+    WebDAVStore(client: makeClient(transport), parent: server.appending(path: "Private/"), backoff: backoff)
+}
+
+private func makeFile(_ content: String = "a photo", name: String = "photo 1é.heic") throws -> BackupFile {
+    let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try Data(content.utf8).write(to: url)
+    return BackupFile(
+        localURL: url, name: name, folder: ["2026", "12"], mimeType: "image/heic",
+        size: Int64(content.utf8.count))
+}
+
+@Suite struct WebDAVStoreTests {
+    private let path = "/Private/Piyp/2026/12/photo 1é.heic"
+
+    @Test func uploadsUnderItsFinalNameAndCreatesFolders() async throws {
+        let server = FakeWebDAVServer()
+        #expect(try await makeStore(server).upload(makeFile()) { _ in } == .uploaded)
+        #expect(await server.files == [path: Data("a photo".utf8)])
+    }
+
+    @Test func doesNotSendAFileTwice() async throws {
+        let server = FakeWebDAVServer()
+        _ = try await makeStore(server).upload(makeFile()) { _ in }
+        // A new store stands for a reinstalled app that has lost its history.
+        #expect(try await makeStore(server).upload(makeFile()) { _ in } == .alreadyPresent)
+        #expect(await server.count("PUT") == 1)
+    }
+
+    @Test func rejectsATruncatedCopy() async throws {
+        let server = FakeWebDAVServer()
+        await server.inject(.truncated, on: "PUT")
+        await #expect(throws: RemoteStoreError.verificationFailed(name: "photo 1é.heic")) {
+            try await makeStore(server).upload(makeFile()) { _ in }
+        }
+        #expect(await server.files.isEmpty)
+    }
+
+    @Test func retriesAfterAServerError() async throws {
+        let server = FakeWebDAVServer()
+        await server.inject(.status(503), on: "PUT")
+        #expect(try await makeStore(server).upload(makeFile()) { _ in } == .uploaded)
+        #expect(await server.count("PUT") == 2)
+    }
+
+    @Test func recognisesAMoveWhoseAnswerWasLost() async throws {
+        let server = FakeWebDAVServer()
+        await server.inject(.lostResponse, on: "MOVE")
+        #expect(try await makeStore(server).upload(makeFile()) { _ in } == .alreadyPresent)
+        #expect(await server.files.keys.sorted() == [path])
+        #expect(await server.count("PUT") == 1)
+    }
+
+    @Test func givesUpAfterTheLastAttempt() async throws {
+        let server = FakeWebDAVServer()
+        for _ in 1...3 { await server.inject(.status(503), on: "PUT") }
+        await #expect(throws: RemoteStoreError.server(status: 503)) {
+            try await makeStore(server).upload(makeFile()) { _ in }
+        }
+        #expect(await server.count("PUT") == 3)
+    }
+
+    @Test func doesNotRetryWhenStorageIsFull() async throws {
+        let server = FakeWebDAVServer()
+        await server.inject(.status(507), on: "PUT")
+        await #expect(throws: RemoteStoreError.storageFull) {
+            try await makeStore(server).upload(makeFile()) { _ in }
+        }
+        #expect(await server.count("PUT") == 1)
+    }
+
+    @Test func prepareFailsWhereTheAccountCannotWrite() async {
+        let store = WebDAVStore(client: makeClient(FakeWebDAVServer()), parent: server, backoff: backoff)
+        await #expect(throws: RemoteStoreError.accessDenied) { try await store.prepare() }
+    }
+
+    @Test func listsSubfoldersWithoutTheFolderItself() async throws {
+        let folders = try await makeClient(FakeWebDAVServer()).subfolders(of: server)
+        #expect(folders.map(\.name) == ["Private"])
+    }
+
+    @Test func reportsAWrongPassword() async {
+        await #expect(throws: RemoteStoreError.notSignedIn) {
+            try await makeClient(FakeWebDAVServer(), password: "wrong").subfolders(of: server)
+        }
+    }
+}
+
+/// Runs against a real server when `PIYP_WEBDAV_URL` is set, as in CI.
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["PIYP_WEBDAV_URL"] != nil))
+struct LiveWebDAVTests {
+    @Test func uploadsToARealServer() async throws {
+        let url = URL(string: ProcessInfo.processInfo.environment["PIYP_WEBDAV_URL"]!)!
+        let client = WebDAVClient(
+            account: WebDAVAccount(serverURL: url, username: "piyp"), password: "secret",
+            transport: URLSessionTransport(allowsCellular: true))
+        let store = WebDAVStore(client: client, parent: url, backoff: backoff)
+        // Larger than one network buffer, and different on each run.
+        let content = String(repeating: UUID().uuidString, count: 100_000)
+        let file = try makeFile(content, name: "photo 1é \(UUID().uuidString).heic")
+
+        #expect(try await store.upload(file) { _ in } == .uploaded)
+        #expect(try await store.upload(file) { _ in } == .alreadyPresent)
+        #expect(try await client.subfolders(of: url).map(\.name).contains("Piyp"))
+    }
+}

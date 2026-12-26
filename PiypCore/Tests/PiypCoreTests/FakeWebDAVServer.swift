@@ -1,0 +1,113 @@
+import Foundation
+
+@testable import PiypCore
+
+/// An in-memory WebDAV server that enforces the rules Piyp relies on.
+actor FakeWebDAVServer: HTTPTransport {
+    enum Fault {
+        case status(Int)
+        /// The server does the work, but the connection drops before its answer arrives.
+        case lostResponse
+        /// The server stores only part of the body and still answers 201.
+        case truncated
+    }
+
+    private(set) var files: [String: Data] = [:]
+    private(set) var folders: Set<String> = ["/", "/Private"]
+    private(set) var requests: [String] = []
+    private var faults: [String: [Fault]] = [:]
+    private let authorization = "Basic " + Data("alex@example.com:secret".utf8).base64EncodedString()
+
+    /// Applies `fault` to the next request that uses this method. Several faults are queued.
+    func inject(_ fault: Fault, on method: String) {
+        faults[method, default: []].append(fault)
+    }
+
+    func count(_ method: String) -> Int {
+        requests.filter { $0.hasPrefix(method + " ") }.count
+    }
+
+    func send(_ request: URLRequest, body: HTTPBody?) async throws -> (Data, HTTPURLResponse) {
+        let method = request.httpMethod!
+        let path = Self.path(request.url!)
+        requests.append("\(method) \(path)")
+        var fault: Fault?
+        if faults[method]?.isEmpty == false { fault = faults[method]!.removeFirst() }
+
+        if case .status(let status) = fault { return answer(request, status) }
+        guard request.value(forHTTPHeaderField: "Authorization") == authorization else { return answer(request, 401) }
+        let result = try handle(method, path, request, body, truncated: fault.isTruncated)
+        if case .lostResponse = fault { throw URLError(.networkConnectionLost) }
+        return result
+    }
+
+    private func handle(
+        _ method: String, _ path: String, _ request: URLRequest, _ body: HTTPBody?, truncated: Bool
+    ) throws -> (Data, HTTPURLResponse) {
+        let parent = (path as NSString).deletingLastPathComponent
+        switch method {
+        case "PROPFIND":
+            guard folders.contains(path) || files[path] != nil else { return answer(request, 404) }
+            var paths = [path]
+            if request.value(forHTTPHeaderField: "Depth") == "1" {
+                paths += (Array(folders) + Array(files.keys)).filter {
+                    $0 != path && ($0 as NSString).deletingLastPathComponent == path
+                }
+            }
+            return answer(request, 207, Data(listing(paths).utf8))
+        case "MKCOL":
+            if folders.contains(path) { return answer(request, 405) }
+            guard folders.contains(parent) else { return answer(request, 409) }
+            // Like kDrive, the root itself is not writable.
+            if parent == "/" { return answer(request, 403) }
+            folders.insert(path)
+            return answer(request, 201)
+        case "PUT":
+            guard folders.contains(parent) else { return answer(request, 409) }
+            guard case .file(let url, let progress) = body else { return answer(request, 400) }
+            let data = try Data(contentsOf: url)
+            files[path] = truncated ? data.dropLast() : data
+            progress(Int64(data.count))
+            return answer(request, 201)
+        case "MOVE":
+            guard let data = files.removeValue(forKey: path) else { return answer(request, 404) }
+            files[Self.path(URL(string: request.value(forHTTPHeaderField: "Destination")!)!)] = data
+            return answer(request, 201)
+        case "DELETE":
+            return answer(request, files.removeValue(forKey: path) == nil ? 404 : 204)
+        default:
+            return answer(request, 405)
+        }
+    }
+
+    private func listing(_ paths: [String]) -> String {
+        let responses = paths.map { path in
+            let href = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)!
+            let isFolder = folders.contains(path)
+            let properties = isFolder
+                ? "<x:resourcetype><x:collection/></x:resourcetype>"
+                : "<x:resourcetype/><x:getcontentlength>\(files[path]!.count)</x:getcontentlength>"
+            return """
+                <x:response><x:href>\(href)\(isFolder && path != "/" ? "/" : "")</x:href>
+                <x:propstat><x:prop>\(properties)</x:prop><x:status>HTTP/1.1 200 OK</x:status></x:propstat>
+                </x:response>
+                """
+        }
+        return #"<?xml version="1.0"?><x:multistatus xmlns:x="DAV:">"# + responses.joined() + "</x:multistatus>"
+    }
+
+    private func answer(_ request: URLRequest, _ status: Int, _ data: Data = Data()) -> (Data, HTTPURLResponse) {
+        (data, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)!)
+    }
+
+    private static func path(_ url: URL) -> String {
+        let path = url.path(percentEncoded: false)
+        return path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
+    }
+}
+
+extension FakeWebDAVServer.Fault? {
+    fileprivate var isTruncated: Bool {
+        if case .truncated = self { true } else { false }
+    }
+}
