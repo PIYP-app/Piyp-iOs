@@ -65,11 +65,18 @@ jobs:
           xcrun simctl privacy "$UDID" grant photos app.piyp.ios
           # The UI tests come first: they accept the photo access prompt if the grant did not hold.
           status=0
+          # Shows where the app is stuck if the tests hang.
+          (while sleep 100; do
+            pid=$(pgrep -x Piyp | head -1) && sample "$pid" 2 -mayDie -file build/sample.txt > /dev/null 2>&1 \
+              && echo "=== SAMPLE" && grep -vE '^ *$' build/sample.txt | head -400
+          done) &
+          watchdog=$!
           for tests in PiypUITests PiypTests; do
             xcodebuild test-without-building -project Piyp.xcodeproj -scheme Piyp -destination "id=$UDID" \
               -derivedDataPath build -parallel-testing-enabled NO -only-testing:$tests \
               -resultBundlePath build/$tests.xcresult || status=$?
           done
+          kill $watchdog
           exit $status
       - name: Export screenshots
         if: always() && steps.test.outcome != 'skipped'

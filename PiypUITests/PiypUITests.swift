@@ -9,9 +9,14 @@ final class PiypUITests: XCTestCase {
         continueAfterFailure = false
         app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR"]
         app.launch()
-        // Shown the first time, unless access was already granted from the command line.
-        let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
-        if alert.waitForExistence(timeout: 3) { alert.buttons["Allow Full Access"].tap() }
+        // The prompt shows up the first time, unless access was already granted from the command line.
+        let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        let photo = app.cells["photo"].firstMatch
+        let deadline = Date.now.addingTimeInterval(90)
+        while !photo.exists, Date.now < deadline {
+            if prompt.exists { prompt.buttons["Allow Full Access"].tap() }
+            try await Task.sleep(for: .milliseconds(500))
+        }
     }
 
     func testBrowsesPhotos() {
