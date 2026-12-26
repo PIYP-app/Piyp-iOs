@@ -7,7 +7,9 @@ import UniformTypeIdentifiers
 let root = URL(filePath: CommandLine.arguments[1])
 let work = URL.temporaryDirectory.appending(path: "faces-\(UUID().uuidString)")
 let fm = FileManager.default
-let (people, perPerson) = (40, 12)
+let (people, perPerson) = (25, 10)
+setvbuf(stdout, nil, _IOLBF, 0)
+let wanted = Int(CommandLine.arguments[2])!
 
 func load(_ url: URL) -> CGImage {
     CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithURL(url as CFURL, nil)!, 0, nil)!
@@ -33,7 +35,7 @@ print("people", folders.count, "photos", folders.count * perPerson)
 
 print("side quality | face px | found | groups(>=2) | mixed | precision | recall | seconds")
 for (side, type, quality) in [(250, UTType.png, 1.0), (250, .heic, 0.6), (180, .heic, 0.6), (135, .heic, 0.6),
-                              (90, .heic, 0.6), (70, .heic, 0.6), (45, .heic, 0.6)] {
+                              (90, .heic, 0.6), (70, .heic, 0.6), (45, .heic, 0.6)] where side == wanted {
     let folder = work.appending(path: "\(side)-\(quality)")
     let gallery = folder.appending(path: "gallery")
     try fm.createDirectory(at: gallery, withIntermediateDirectories: true)
@@ -51,7 +53,11 @@ for (side, type, quality) in [(250, UTType.png, 1.0), (250, .heic, 0.6), (180, .
     do {
         let start = Date.now
         let analyzer = try FaceGroupAnalyzer(workingDirectory: gallery)
-        for try await _ in try await analyzer.insertOrUpdateAssets(assets) {}
+        var done = 0
+        for try await _ in try await analyzer.insertOrUpdateAssets(assets) {
+            done += 1
+            if done % 50 == 1 { print("  ", done, Int(Date.now.timeIntervalSince(start)), "s") }
+        }
         try await analyzer.update()
         let seconds = Date.now.timeIntervalSince(start)
         // One face per photo: the one in the middle. The others are people in the background.

@@ -31,6 +31,7 @@ struct BackupView: View {
                         Toggle("Utiliser les données cellulaires", isOn: $settings.allowsCellular)
                     }
                     .disabled(engine.isRunning)
+                    faceTrialSection
                     destinationSection
                 } else {
                     introduction
@@ -159,6 +160,17 @@ struct BackupView: View {
                 quand tu la fais défiler, ou d'avance si tu le demandes.
                 """)
         }
+    }
+
+    @ViewBuilder
+    private var faceTrialSection: some View {
+        #if canImport(MediaIntelligence)
+        if #available(iOS 27, *) {
+            Section {
+                NavigationLink("Essai : regrouper les visages") { FaceTrialView(remote: remote, settings: settings) }
+            }
+        }
+        #endif
     }
 
     private var destinationSection: some View {

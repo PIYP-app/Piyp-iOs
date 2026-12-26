@@ -16,8 +16,8 @@ concurrency:
 jobs:
   testflight:
     name: TestFlight
-    # GitHub is often short of Apple silicon Macs, and then cancels the jobs that wait for one.
-    runs-on: macos-26-intel
+    # Grouping faces needs the iOS 27 SDK, which GitHub only has on Apple silicon Macs.
+    runs-on: xcode-27
     timeout-minutes: 40
     env:
       TEAM: H3XQMYT5R6

@@ -20,7 +20,7 @@ The app is written in Swift and has no external dependency. It follows the
 
 ## Run the app
 
-You need Xcode 26 or later, and an iPhone with iOS 26.
+You need Xcode 26 or later, and an iPhone with iOS 26. The trial that groups faces needs Xcode 27 and iOS 27.
 
 1. Open `Piyp.xcodeproj`.
 2. In *Signing & Capabilities*, choose your team.
@@ -91,6 +91,7 @@ are read in parts.
 | `PiypCore` | Swift package without interface: WebDAV, index and thumbnails, naming, history. `swift test --package-path PiypCore` |
 | `Piyp/Library`, `Piyp/Viewer`, `Piyp/Places` | Library, viewer, map |
 | `Piyp/Remote` | Photos of the server: thumbnails, originals, streamed videos |
+| `Piyp/People` | Trial: are the thumbnails enough to group photos by person? |
 | `Piyp/Backup` | Export of the originals, backup engine, background tasks, connection |
 
 To add another kind of storage, implement `RemoteStore`.
