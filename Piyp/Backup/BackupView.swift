@@ -145,7 +145,8 @@ struct BackupView: View {
                 }
                 Button("Arrêter", role: .cancel) { remote.stop() }
             } else if remote.unreadCount > 0 {
-                Button("Préparer \(remote.unreadCount.formatted()) miniatures") {
+                let count = remote.unreadCount
+                Button(count == 1 ? "Préparer 1 miniature" : "Préparer \(count.formatted()) miniatures") {
                     BackupScheduler.startThumbnails(remote)
                 }
             }

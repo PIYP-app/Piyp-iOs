@@ -90,6 +90,9 @@ final class PiypUITests: XCTestCase {
         let name = app.textFields["Nom"]
         XCTAssertTrue(name.waitForExistence(timeout: 15))
         name.tap()
+        let hasKeyboard = app.keyboards.firstMatch.waitForExistence(timeout: 15)
+        capture("11-renommer")
+        XCTAssertTrue(hasKeyboard)
         name.typeText(" 2")
         form.buttons["Déplacer"].tap()
         XCTAssertTrue(form.waitForNonExistence(timeout: 30))

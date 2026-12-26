@@ -85,21 +85,23 @@ struct MoveFolderView: View {
     @Environment(BackupSettings.self) private var settings
     @Environment(BackupEngine.self) private var engine
     @Environment(RemoteLibrary.self) private var remote
+    /// Made once: a new one for each letter typed would read the keychain and open a session every time.
+    @State private var store: WebDAVStore?
     @State private var workFolder = WorkFolder()
     @State private var path: [[String]] = []
 
     var body: some View {
-        if let store = settings.makeStore(allowsCellular: true) {
-            NavigationStack(path: $path) {
-                WorkFolderForm(workFolder: $workFolder, parentStep: [String](), actionTitle: "Déplacer") {
-                    try await move(store)
+        NavigationStack(path: $path) {
+            WorkFolderForm(workFolder: $workFolder, parentStep: [String](), actionTitle: "Déplacer") {
+                if let store { try await move(store) }
+            }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Annuler", role: .cancel) { dismiss() }
                 }
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Annuler", role: .cancel) { dismiss() }
-                    }
-                }
-                .navigationDestination(for: [String].self) { folder in
+            }
+            .navigationDestination(for: [String].self) { folder in
+                if let store {
                     FolderPicker(
                         folder: folder, store: store,
                         explanation: "Le dossier de travail sera déplacé à l'intérieur de celui que tu choisis.",
@@ -110,10 +112,11 @@ struct MoveFolderView: View {
                     }
                 }
             }
-            .onAppear {
-                guard let current = settings.workFolder, let name = current.last else { return }
-                workFolder = WorkFolder(name: name, parent: current.dropLast())
-            }
+        }
+        .onAppear {
+            guard store == nil, let current = settings.workFolder, let name = current.last else { return }
+            store = settings.makeStore(allowsCellular: true)
+            workFolder = WorkFolder(name: name, parent: current.dropLast())
         }
     }
 
