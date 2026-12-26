@@ -66,7 +66,9 @@ private actor MemoryStore: RemoteStore {
     func supportsPartialReads(of path: RemotePath) -> Bool { true }
 
     func entry(at path: RemotePath) -> RemoteEntry? {
-        contents(of: RemotePath(base: path.base, components: path.components.dropLast())).first { $0.name == path.name }
+        let parent = path.components.dropLast()
+        return contents(of: path.base == .backup ? .backup(Array(parent)) : .server(Array(parent)))
+            .first { $0.name == path.name }
     }
 
     func move(_ source: RemotePath, to destination: RemotePath) throws {
@@ -270,7 +272,7 @@ struct BackupEngineTests {
         let before = await store.files
         let all = remote.photos
         let saved = try #require(all.first { $0.id == sample.localIdentifier })
-        let existing = try #require(all.first(where: \.isExisting))
+        let existing = try #require(all.first { $0.isExisting })
 
         await store.failMoves(with: .accessDenied)
         await #expect(throws: RemoteStoreError.accessDenied) { try await remote.delete(existing) }
