@@ -6,7 +6,7 @@ final class PhotoGridViewController: UICollectionViewController, UICollectionVie
     private static let spacing: CGFloat = 2
 
     private let remote: RemoteLibrary
-    private let imageManager = PHCachingImageManager()
+    private lazy var imageManager = PHCachingImageManager()
     private let thumbnailOptions: PHImageRequestOptions = {
         let options = PHImageRequestOptions()
         // A blurry thumbnail straight away, then the sharp one.
@@ -46,7 +46,7 @@ final class PhotoGridViewController: UICollectionViewController, UICollectionVie
         if self.version != version {
             self.version = version
             self.timeline = timeline
-            imageManager.stopCachingImagesForAllAssets()
+            if PhotoLibrary.isReadable { imageManager.stopCachingImagesForAllAssets() }
             collectionView.reloadData()
         } else {
             for case let cell as PhotoCell in collectionView.visibleCells {
@@ -82,7 +82,7 @@ final class PhotoGridViewController: UICollectionViewController, UICollectionVie
         guard next != position, Self.columnChoices.indices.contains(next) else { return }
         gesture.scale = 1
         columns = Self.columnChoices[next]
-        imageManager.stopCachingImagesForAllAssets()
+        if PhotoLibrary.isReadable { imageManager.stopCachingImagesForAllAssets() }
         collectionView.setCollectionViewLayout(Self.layout(columns: columns), animated: true)
         // The visible cells keep an image made for their previous size.
         collectionView.reconfigureItems(at: collectionView.indexPathsForVisibleItems)
@@ -129,18 +129,21 @@ final class PhotoGridViewController: UICollectionViewController, UICollectionVie
     }
 
     func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
-        imageManager.startCachingImages(
-            for: assets(at: indexPaths), targetSize: thumbnailSize, contentMode: .aspectFill,
-            options: thumbnailOptions)
+        let assets = assets(at: indexPaths)
+        if !assets.isEmpty {
+            imageManager.startCachingImages(
+                for: assets, targetSize: thumbnailSize, contentMode: .aspectFill, options: thumbnailOptions)
+        }
         for case .remote(let photo) in items(at: indexPaths) {
             Task { await remote.thumbnail(for: photo, reads: false) }
         }
     }
 
     func collectionView(_ collectionView: UICollectionView, cancelPrefetchingForItemsAt indexPaths: [IndexPath]) {
+        let assets = assets(at: indexPaths)
+        guard !assets.isEmpty else { return }
         imageManager.stopCachingImages(
-            for: assets(at: indexPaths), targetSize: thumbnailSize, contentMode: .aspectFill,
-            options: thumbnailOptions)
+            for: assets, targetSize: thumbnailSize, contentMode: .aspectFill, options: thumbnailOptions)
     }
 
     /// Prefetching may still ask about positions that a deletion has just removed.

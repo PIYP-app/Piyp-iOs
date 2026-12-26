@@ -27,12 +27,14 @@ final class BackupEngine: BackgroundWork {
 
     private enum StopReason: LocalizedError {
         case notConfigured
+        case noPhotoAccess
         case cellular
         case tooManyFailures(String)
 
         var errorDescription: String? {
             switch self {
             case .notConfigured: "Connecte d'abord ton espace de stockage."
+            case .noPhotoAccess: "Piyp n'a pas accès aux photos de cet iPhone."
             case .cellular: "En pause : pas de Wi-Fi."
             case .tooManyFailures(let message): "Trop d'échecs à la suite. \(message)"
             }
@@ -144,6 +146,7 @@ final class BackupEngine: BackgroundWork {
 
     private func backUp() async throws {
         guard let store = makeStore() else { throw StopReason.notConfigured }
+        guard PhotoLibrary.isReadable else { throw StopReason.noPhotoAccess }
         let options = options()
         try checkNetwork(options)
         try await store.prepare()

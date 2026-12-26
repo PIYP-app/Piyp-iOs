@@ -12,6 +12,7 @@ final class BackupSettings {
         static let allowsCellular = "allowsCellular"
         static let includesVideos = "includesVideos"
         static let nightlyBackup = "nightlyBackup"
+        static let nightlyThumbnails = "nightlyThumbnails"
     }
 
     private(set) var account: WebDAVAccount?
@@ -32,11 +33,15 @@ final class BackupSettings {
         didSet { defaults.set(isNightlyBackupEnabled, forKey: Key.nightlyBackup) }
     }
 
+    var isNightlyThumbnailsEnabled: Bool {
+        didSet { defaults.set(isNightlyThumbnailsEnabled, forKey: Key.nightlyThumbnails) }
+    }
+
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        defaults.register(defaults: [Key.includesVideos: true, Key.nightlyBackup: true])
+        defaults.register(defaults: [Key.includesVideos: true, Key.nightlyThumbnails: true])
         account = defaults.data(forKey: Key.account)
             .flatMap { try? JSONDecoder().decode(WebDAVAccount.self, from: $0) }
         parentFolder = defaults.stringArray(forKey: Key.parentFolder)
@@ -44,9 +49,14 @@ final class BackupSettings {
         allowsCellular = defaults.bool(forKey: Key.allowsCellular)
         includesVideos = defaults.bool(forKey: Key.includesVideos)
         isNightlyBackupEnabled = defaults.bool(forKey: Key.nightlyBackup)
+        isNightlyThumbnailsEnabled = defaults.bool(forKey: Key.nightlyThumbnails)
     }
 
     var isConfigured: Bool { account != nil && parentFolder != nil }
+
+    /// Nothing leaves the iPhone at night unless the person has turned it on.
+    var backsUpAtNight: Bool { isConfigured && isNightlyBackupEnabled && PhotoLibrary.isReadable }
+    var preparesThumbnailsAtNight: Bool { isConfigured && isNightlyThumbnailsEnabled && !sourceFolders.isEmpty }
 
     var options: BackupEngine.Options {
         BackupEngine.Options(includesVideos: includesVideos, allowsCellular: allowsCellular)

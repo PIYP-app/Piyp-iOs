@@ -13,8 +13,11 @@ L'app est écrite en Swift et n'a aucune dépendance externe. Elle succède à l
 - **Photos sur le serveur** : celles qui ne sont plus sur l'iPhone restent dans la photothèque et sur la
   carte. Seule leur miniature est lue, l'original se télécharge à l'ouverture.
 - **Lieux** : les photos géolocalisées sur une carte.
+- **Avec ou sans les photos de l'iPhone** : l'app marche avec le stockage seul. Elle ne demande l'accès à
+  la photothèque que si on touche *Afficher les photos de cet iPhone*.
 - **Sauvegarde** : envoi des originaux (RAW, vidéo des Live Photos et version retouchée compris) dans
-  `Piyp/AAAA/MM/`. Elle continue quand on quitte l'app, et peut tourner pendant la charge.
+  `Piyp/AAAA/MM/`. Elle continue quand on quitte l'app, et peut tourner pendant la charge si
+  on l'active.
 
 ## Lancer l'app
 

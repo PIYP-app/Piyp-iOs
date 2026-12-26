@@ -5,6 +5,7 @@ struct BackupView: View {
     @Environment(BackupSettings.self) private var settings
     @Environment(BackupEngine.self) private var engine
     @Environment(RemoteLibrary.self) private var remote
+    @Environment(PhotoLibrary.self) private var library
     @State private var isConnecting = false
     @State private var isAddingFolder = false
     @State private var isConfirmingDisconnection = false
@@ -14,13 +15,19 @@ struct BackupView: View {
         NavigationStack {
             Form {
                 if settings.isConfigured {
-                    statusSection
-                    failuresSection
+                    if library.access == .granted {
+                        statusSection
+                        failuresSection
+                    } else {
+                        accessSection
+                    }
                     existingPhotosSection
                     Section("Options") {
-                        Toggle("Inclure les vidéos", isOn: $settings.includesVideos)
+                        if library.access == .granted {
+                            Toggle("Sauvegarder pendant la charge", isOn: $settings.isNightlyBackupEnabled)
+                            Toggle("Inclure les vidéos", isOn: $settings.includesVideos)
+                        }
                         Toggle("Utiliser les données cellulaires", isOn: $settings.allowsCellular)
-                        Toggle("Sauvegarder pendant la charge", isOn: $settings.isNightlyBackupEnabled)
                     }
                     .disabled(engine.isRunning)
                     destinationSection
@@ -39,11 +46,19 @@ struct BackupView: View {
             ContentUnavailableView {
                 Label("Aucun stockage connecté", systemImage: "externaldrive.badge.plus")
             } description: {
-                Text("Connecte ton kDrive, ou tout autre serveur WebDAV, pour y copier tes photos originales.")
+                Text("Connecte ton kDrive, ou tout autre serveur WebDAV, pour voir les photos qui y sont et y copier celles de ton iPhone.")
             } actions: {
                 Button("Connecter un stockage") { isConnecting = true }
                     .buttonStyle(.glassProminent)
             }
+        }
+    }
+
+    private var accessSection: some View {
+        Section {
+            PhotoAccessButton()
+        } footer: {
+            Text("Piyp n'a pas accès aux photos de cet iPhone : il n'en affiche et n'en sauvegarde aucune.")
         }
     }
 
@@ -117,6 +132,10 @@ struct BackupView: View {
                 Task { await remote.refresh(rescans: true) }
             }
             Button("Ajouter un dossier") { isAddingFolder = true }
+            if !settings.sourceFolders.isEmpty {
+                @Bindable var settings = settings
+                Toggle("Préparer pendant la charge", isOn: $settings.isNightlyThumbnailsEnabled)
+            }
 
             if remote.isRunning {
                 ProgressView(value: remote.progress) {
@@ -134,7 +153,7 @@ struct BackupView: View {
             Text(
                 """
                 Une photo que Piyp n'a pas envoyée est téléchargée une fois pour créer sa miniature : \
-                quand tu la fais défiler, ou d'avance avec ce bouton et pendant la charge.
+                quand tu la fais défiler, ou d'avance si tu le demandes.
                 """)
         }
     }

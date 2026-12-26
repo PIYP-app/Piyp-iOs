@@ -16,26 +16,22 @@ struct PlacesView: View {
     @State private var selection: Selection?
 
     var body: some View {
-        if library.access == .denied {
-            PhotoAccessView()
-        } else {
-            PhotoMap(timeline: library.timeline, version: library.version, remote: remote) { identifiers, coordinate in
-                Task {
-                    async let timeline = library.timeline.subset(withIdentifiers: identifiers)
-                    async let title = Self.placeName(at: coordinate)
-                    selection = await Selection(timeline: timeline, title: title ?? "Lieu")
-                }
+        PhotoMap(timeline: library.timeline, version: library.version, remote: remote) { identifiers, coordinate in
+            Task {
+                async let timeline = library.timeline.subset(withIdentifiers: identifiers)
+                async let title = Self.placeName(at: coordinate)
+                selection = await Selection(timeline: timeline, title: title ?? "Lieu")
             }
-            .ignoresSafeArea()
-            .sheet(item: $selection) { selection in
-                NavigationStack {
-                    PhotoGrid(timeline: selection.timeline, version: 0, backedUp: backup.backedUp, remote: remote)
-                        .ignoresSafeArea()
-                        .navigationTitle(selection.title)
-                        .navigationBarTitleDisplayMode(.inline)
-                }
-                .presentationDetents([.medium, .large])
+        }
+        .ignoresSafeArea()
+        .sheet(item: $selection) { selection in
+            NavigationStack {
+                PhotoGrid(timeline: selection.timeline, version: 0, backedUp: backup.backedUp, remote: remote)
+                    .ignoresSafeArea()
+                    .navigationTitle(selection.title)
+                    .navigationBarTitleDisplayMode(.inline)
             }
+            .presentationDetents([.medium, .large])
         }
     }
 

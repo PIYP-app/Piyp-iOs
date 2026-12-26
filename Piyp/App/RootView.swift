@@ -33,19 +33,3 @@ struct RootView: View {
         }
     }
 }
-
-/// Shown instead of the photos while the app is not allowed to read them.
-struct PhotoAccessView: View {
-    @Environment(\.openURL) private var openURL
-
-    var body: some View {
-        ContentUnavailableView {
-            Label("Accès aux photos refusé", systemImage: "lock")
-        } description: {
-            Text("Piyp lit ta photothèque directement sur l'iPhone. Autorise l'accès complet dans Réglages.")
-        } actions: {
-            Button("Ouvrir Réglages") { openURL(URL(string: UIApplication.openSettingsURLString)!) }
-                .buttonStyle(.glassProminent)
-        }
-    }
-}

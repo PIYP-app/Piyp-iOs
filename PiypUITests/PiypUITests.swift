@@ -4,6 +4,7 @@ import XCTest
 @MainActor
 final class PiypUITests: XCTestCase {
     private let app = XCUIApplication()
+    private var access: XCUIElement { app.buttons["Afficher les photos de cet iPhone"] }
 
     override func setUp() async throws {
         continueAfterFailure = false
@@ -14,7 +15,11 @@ final class PiypUITests: XCTestCase {
         let photo = app.cells["photo"].firstMatch
         let deadline = Date.now.addingTimeInterval(90)
         while !photo.exists, Date.now < deadline {
-            if prompt.exists { prompt.buttons["Allow Full Access"].tap() }
+            if prompt.exists {
+                prompt.buttons["Allow Full Access"].tap()
+            } else if access.exists {
+                access.tap()
+            }
             try await Task.sleep(for: .milliseconds(500))
         }
     }
@@ -65,6 +70,26 @@ final class PiypUITests: XCTestCase {
             app.staticTexts["Entre l'ID de ton kDrive, ou une adresse qui commence par https://."]
                 .waitForExistence(timeout: 5))
         capture("6-connexion")
+    }
+
+    /// The app must be usable with a server alone, so it only asks for the photos on request.
+    func testWaitsBeforeAskingForPhotos() {
+        app.terminate()
+        app.resetAuthorizationStatus(for: .photos)
+        app.launch()
+        XCTAssertTrue(access.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["Connecter un stockage"].exists)
+        app.tabBars.buttons["Lieux"].tap()
+        app.tabBars.buttons["Photos"].tap()
+        let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        XCTAssertFalse(prompt.waitForExistence(timeout: 5))
+        capture("7-sans-acces")
+
+        // Gives the access back, for the tests that come next.
+        access.tap()
+        XCTAssertTrue(prompt.waitForExistence(timeout: 20))
+        prompt.buttons["Allow Full Access"].tap()
+        XCTAssertTrue(app.cells["photo"].firstMatch.waitForExistence(timeout: 30))
     }
 
     private func capture(_ name: String) {
