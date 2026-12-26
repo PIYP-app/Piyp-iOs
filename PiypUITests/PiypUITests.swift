@@ -93,10 +93,13 @@ final class PiypUITests: XCTestCase {
         let hasKeyboard = app.keyboards.firstMatch.waitForExistence(timeout: 15)
         capture("11-renommer")
         XCTAssertTrue(hasKeyboard)
-        name.typeText(" 2")
+        // The tap may put the cursor on either side of the name.
+        name.typeText("Mes")
+        let renamed = try XCTUnwrap(name.value as? String)
+        XCTAssertNotEqual(renamed, "Piyp")
         form.buttons["Déplacer"].tap()
         XCTAssertTrue(form.waitForNonExistence(timeout: 30))
-        XCTAssertTrue(text(containing: "Private/Piyp 2").waitForExistence(timeout: 15))
+        XCTAssertTrue(text(containing: "Private/\(renamed)").waitForExistence(timeout: 15))
 
         // Leaves the app as it was, for the tests that come next.
         let disconnect = app.buttons["Déconnecter"]
