@@ -29,7 +29,7 @@ func secret(_ name: String) -> String {
 
 let (bundleID, team) = (CommandLine.arguments[1], CommandLine.arguments[2])
 let (keyID, issuerID) = (secret("ASC_KEY_ID"), secret("ASC_ISSUER_ID"))
-if keyID.wholeMatch(of: /[A-Z0-9]{10}/) == nil {
+if keyID.wholeMatch(of: #/[A-Z0-9]{10}/#) == nil {
     fail("ASC_KEY_ID should be 10 capital letters and digits, without spaces.")
 }
 if UUID(uuidString: issuerID) == nil {
