@@ -57,6 +57,7 @@ jobs:
             -derivedDataPath build -quiet
       - name: Test
         id: test
+        timeout-minutes: 20
         run: |
           xcrun simctl bootstatus "$UDID"
           swift Scripts/make-sample-photos.swift build/samples

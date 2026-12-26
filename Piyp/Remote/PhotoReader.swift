@@ -42,7 +42,7 @@ enum PhotoReader {
             kCGImageSourceThumbnailMaxPixelSize: Thumbnail.longSide(width: width, height: height),
         ]
         let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-        return RemoteCatalog.NewPhoto(photo: described, thumbnail: image.flatMap(Thumbnail.encode))
+        return RemoteCatalog.NewPhoto(photo: described, thumbnail: await Thumbnail.encode(image))
     }
 
     @concurrent
@@ -75,7 +75,7 @@ enum PhotoReader {
         let side = Thumbnail.longSide(width: width, height: height)
         generator.maximumSize = CGSize(width: side, height: side)
         let image = try await generator.image(at: .zero).image
-        return RemoteCatalog.NewPhoto(photo: described, thumbnail: Thumbnail.encode(image))
+        return RemoteCatalog.NewPhoto(photo: described, thumbnail: await Thumbnail.encode(image))
     }
 }
 
@@ -90,8 +90,17 @@ enum Thumbnail {
         return Int(min(long, long * shortSide / short, shortSide * 4).rounded())
     }
 
-    static func encode(_ image: CGImage) -> Data? {
-        encode(image, as: .heic) ?? encode(image, as: .jpeg)
+    /// The HEIC encoder blocks its thread while other threads work for it. Several encodings on the
+    /// threads of Swift concurrency can take all of them and wait forever, hence one at a time here.
+    private static let queue = DispatchQueue(label: "app.piyp.ios.thumbnails", qos: .userInitiated)
+
+    static func encode(_ image: CGImage?) async -> Data? {
+        guard let image else { return nil }
+        return await withCheckedContinuation { continuation in
+            queue.async {
+                continuation.resume(returning: encode(image, as: .heic) ?? encode(image, as: .jpeg))
+            }
+        }
     }
 
     private static func encode(_ image: CGImage, as type: UTType) -> Data? {

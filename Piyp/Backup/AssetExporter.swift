@@ -76,7 +76,7 @@ enum AssetExporter {
                 continuation.resume(returning: image)
             }
         }
-        return image?.cgImage.flatMap(Thumbnail.encode)
+        return await Thumbnail.encode(image?.cgImage)
     }
 
     /// The photo or video as it looks in the library, with its edits, under its original name.
