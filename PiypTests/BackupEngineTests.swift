@@ -53,7 +53,7 @@ private actor MemoryStore: RemoteStore {
     }
 }
 
-/// Runs the engine on the photo library of the simulator, which comes with a few photos.
+/// Runs the engine on the photo library of the simulator, filled by `Scripts/make-sample-photos.swift`.
 @MainActor
 @Suite(.serialized)
 struct BackupEngineTests {
@@ -67,7 +67,9 @@ struct BackupEngineTests {
 
     @Test func savesEveryPhotoOnce() async throws {
         let count = PHAsset.fetchAssets(with: nil).count
-        try #require(count > 0, "The simulator has no photos, or access was not granted")
+        let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        try #require(access == .authorized)
+        try #require(count > 0)
 
         let store = MemoryStore()
         let engine = makeEngine(store)
@@ -108,6 +110,7 @@ struct BackupEngineTests {
         #expect(remote.message == nil)
 
         let assets = PHAsset.fetchAssets(with: PhotoTimeline.fetchOptions)
+        try #require(assets.count > 0)
         #expect(remote.photos.count == assets.count)
 
         let empty = await PhotoTimeline.make(assets: PHFetchResult<PHAsset>(), remote: remote.photos)

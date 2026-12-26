@@ -59,6 +59,8 @@ jobs:
         id: test
         run: |
           xcrun simctl bootstatus "$UDID"
+          swift Scripts/make-sample-photos.swift build/samples
+          xcrun simctl addmedia "$UDID" build/samples/*.JPG
           xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Piyp.app
           xcrun simctl privacy "$UDID" grant photos app.piyp.ios
           xcodebuild test-without-building -project Piyp.xcodeproj -scheme Piyp -destination "id=$UDID" \
@@ -66,6 +68,15 @@ jobs:
       - name: Export screenshots
         if: always() && steps.test.outcome != 'skipped'
         run: xcrun xcresulttool export attachments --path build/Tests.xcresult --output-path build/screenshots
+      - name: Print small screenshots
+        if: always() && steps.test.outcome != 'skipped'
+        run: |
+          cd build/screenshots
+          jq -r '.[].attachments[] | [.exportedFileName, .suggestedHumanReadableName] | @tsv' manifest.json \
+            | grep -iE '\.(png|jpe?g|heic)' | while IFS=$'\t' read -r file name; do
+              sips -s format jpeg -s formatOptions 60 -Z 900 "$file" --out /tmp/small.jpg > /dev/null
+              echo "SCREENSHOT $name $(base64 -i /tmp/small.jpg | tr -d '\n')"
+            done
       - uses: actions/upload-artifact@v4
         if: always() && steps.test.outcome != 'skipped'
         with:

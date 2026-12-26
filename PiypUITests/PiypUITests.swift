@@ -1,7 +1,6 @@
 import XCTest
 
-/// Walks through the app on the simulator's sample photos. Access to Photos is granted beforehand
-/// by the CI script.
+/// Walks through the app on the photos made by `Scripts/make-sample-photos.swift`.
 @MainActor
 final class PiypUITests: XCTestCase {
     private let app = XCUIApplication()
@@ -10,6 +9,9 @@ final class PiypUITests: XCTestCase {
         continueAfterFailure = false
         app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR"]
         app.launch()
+        // Shown the first time, unless access was already granted from the command line.
+        let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        if alert.waitForExistence(timeout: 3) { alert.buttons["Allow Full Access"].tap() }
     }
 
     func testBrowsesPhotos() {
@@ -34,7 +36,7 @@ final class PiypUITests: XCTestCase {
 
     func testShowsPlaces() {
         app.tabBars.buttons["Lieux"].tap()
-        XCTAssertTrue(app.otherElements["map"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.descendants(matching: .any)["map"].firstMatch.waitForExistence(timeout: 20))
         // Leaves the thumbnails time to appear on the map.
         _ = app.staticTexts["never"].waitForExistence(timeout: 5)
         capture("4-lieux")

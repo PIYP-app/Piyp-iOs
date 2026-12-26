@@ -13,7 +13,7 @@ final class RemoteLibrary {
     /// Why the last sync failed, if it did.
     private(set) var message: String?
 
-    private static let maximumOriginalsSize = 1_000_000_000
+    private nonisolated static let maximumOriginalsSize = 1_000_000_000
 
     private let directory: URL
     private let cacheDirectory: URL
