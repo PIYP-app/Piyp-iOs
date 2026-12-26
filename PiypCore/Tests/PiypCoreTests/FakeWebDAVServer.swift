@@ -18,6 +18,7 @@ actor FakeWebDAVServer: HTTPTransport {
     var supportsRanges = true
     private(set) var bytesRead = 0
     private(set) var requests: [String] = []
+    private var fixedName: String?
     private var faults: [String: [Fault]] = [:]
     private let authorization = "Basic " + Data("alex@example.com:secret".utf8).base64EncodedString()
 
@@ -43,6 +44,15 @@ actor FakeWebDAVServer: HTTPTransport {
         var folder = (path as NSString).deletingLastPathComponent
         while folders.insert(folder).inserted { folder = (folder as NSString).deletingLastPathComponent }
     }
+
+    /// Deletes a folder without going through Piyp.
+    func removeFolder(_ path: String) {
+        folders = folders.filter { $0 != path && !$0.hasPrefix(path + "/") }
+        files = files.filter { !$0.key.hasPrefix(path + "/") }
+    }
+
+    /// Stands for a file that this account may read but not move.
+    func refuseMoves(from name: String) { fixedName = name }
 
     func headers(for request: URLRequest) async throws -> HTTPURLResponse {
         try await send(request, body: nil).1
@@ -105,6 +115,7 @@ actor FakeWebDAVServer: HTTPTransport {
             progress(Int64(data.count))
             return answer(request, 201)
         case "MOVE":
+            if (path as NSString).lastPathComponent == fixedName { return answer(request, 403) }
             let target = Self.path(URL(string: request.value(forHTTPHeaderField: "Destination")!)!)
             if request.value(forHTTPHeaderField: "Overwrite") == "F", folders.contains(target) || files[target] != nil {
                 return answer(request, 412)
@@ -117,11 +128,17 @@ actor FakeWebDAVServer: HTTPTransport {
                 files = Dictionary(uniqueKeysWithValues: files.map { (moved($0.key), $0.value) })
                 return answer(request, 201)
             }
-            guard let data = files.removeValue(forKey: path) else { return answer(request, 404) }
+            guard files[path] != nil else { return answer(request, 404) }
+            guard folders.contains((target as NSString).deletingLastPathComponent) else { return answer(request, 409) }
+            let data = files.removeValue(forKey: path)
             files[target] = data
             return answer(request, 201)
         case "DELETE":
-            return answer(request, files.removeValue(forKey: path) == nil ? 404 : 204)
+            func isDeleted(_ item: String) -> Bool { item == path || item.hasPrefix(path + "/") }
+            guard folders.contains(path) || files[path] != nil else { return answer(request, 404) }
+            folders = folders.filter { !isDeleted($0) }
+            files = files.filter { !isDeleted($0.key) }
+            return answer(request, 204)
         default:
             return answer(request, 405)
         }

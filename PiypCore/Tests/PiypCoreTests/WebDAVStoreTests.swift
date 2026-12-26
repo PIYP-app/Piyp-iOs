@@ -180,6 +180,20 @@ struct LiveWebDAVTests {
         try await store.download(path, to: copy)
         #expect(try Data(contentsOf: copy) == Data(content.utf8))
 
+        let trash = RemoteTrash(store: store)
+        let photo = RemotePhoto(
+            id: "live", date: nil, kind: .photo, width: 1, height: 1, duration: 0, latitude: nil, longitude: nil,
+            files: [.init(role: .original, path: path, size: file.size)])
+        try await trash.add([.init(photo: photo, thumbnail: nil)])
+        #expect(try await store.entry(at: path) == nil)
+        try await trash.restore(try #require(try await trash.items().first))
+        #expect(try await store.entry(at: path)?.size == file.size)
+        try await trash.add([.init(photo: photo, thumbnail: nil)])
+        try await trash.delete(try #require(try await trash.items().first))
+        #expect(try await trash.items().isEmpty)
+        #expect(try await store.entry(at: path) == nil)
+        #expect(try await store.upload(file) { _ in } == .uploaded)
+
         let moved = try await store.moving(to: ["Moved \(UUID().uuidString)"])
         #expect(try await moved.read(path, range: 36..<72) == Data(content.utf8.prefix(36)))
         #expect(try await store.contents(of: .backup([])).isEmpty)

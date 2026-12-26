@@ -12,6 +12,8 @@ The app is written in Swift and has no external dependency. It follows the
   favourites, sharing, deletion and capture details.
 - **Photos on the server**: the ones that are no longer on the iPhone stay in the library and on the map.
   Only their thumbnail is read. The original is downloaded when you open it.
+- **Trash**: a photo deleted from the server goes to the trash of Piyp, on that server. You can restore it,
+  or delete it for good.
 - **Places**: photos with a location, on a map.
 - **With or without the photos of the iPhone**: the app works with the storage alone. It only asks for
   access to the photo library when you tap *Afficher les photos de cet iPhone*.
@@ -45,7 +47,8 @@ The [TestFlight](.github/workflows/testflight.yml) workflow builds, signs and up
 1. Find the ID of the kDrive: it is the number after `/drive/` in its web address.
 2. Create an application password in your Infomaniak account.
 3. Tap *Connecter un stockage* and enter the ID, your email and that password.
-4. Choose the folder that already contains your photos, if there is one. Piyp only reads it.
+4. Choose the folder that already contains your photos, if there is one. Piyp only
+   changes it when you delete or restore a photo.
 5. Choose the name and the place of the working folder, `Piyp` by default. It holds the thumbnails and the
    backups. You can rename or move it later in the *Sauvegarde* tab. The paths below use the default name.
 
@@ -59,10 +62,19 @@ WebDAV is not available with
   hash of the content, so only the size is verified.
 - The name contains a hash of the content, so reinstalling the app does not create duplicates.
 - WebDAV cannot resume an upload: an interrupted video starts again from zero.
-- A photo deleted from the iPhone stays on the server, and so in Piyp. For now, delete it from kDrive to
-  remove it from the server.
+- A photo deleted from the iPhone stays on the server, unless you choose to delete it from both.
 - A photo of the iPhone that is already in an added folder, byte for byte, is not sent again. Its only
   remote copy is then in that folder: do not empty it.
+
+## How deletion works
+
+Infomaniak does not document whether its own trash keeps what a WebDAV client deletes, so Piyp does not
+count on it. Deleting a photo only moves its files to `Piyp/_trash/<id>/`, next to a `<id>.json` file that
+says where they were. Restoring moves them back, and never replaces a file that took their place.
+
+Nothing leaves this trash by itself: it uses space on the server until you empty it, in *Sauvegarde >
+Corbeille*. That is the only place where Piyp deletes photos from the server for good. Deleting from the
+server is not possible while a backup is running.
 
 ## How thumbnails load
 
@@ -72,7 +84,7 @@ photos:
 - `<id>.thumbs`: the thumbnails, one after the other;
 - `<id>.json`: date, place, dimensions, paths, and the position of each thumbnail.
 
-These files never change afterwards. When it opens, the app lists the folder and only reads the `.json`
+These files never change afterwards. A photo that is deleted gets a newer entry without any file. When it opens, the app lists the folder and only reads the `.json`
 files it does not know. While you scroll, it reads 32 thumbnails per request (`Range`), then keeps them in
 a cache. If the server ignores `Range`, it reads the whole pack.
 

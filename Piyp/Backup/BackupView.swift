@@ -100,7 +100,7 @@ struct BackupView: View {
                 Button("Sauvegarder maintenant") { BackupScheduler.startBackup(engine) }
             }
         } footer: {
-            Text("Piyp copie tes originaux. Il ne supprime jamais rien, ni sur l'iPhone ni sur le serveur.")
+            Text("La sauvegarde copie tes originaux. Elle ne supprime jamais rien, ni sur l'iPhone ni sur le serveur.")
         }
     }
 
@@ -177,6 +177,7 @@ struct BackupView: View {
             } else {
                 LabeledContent("Photos sur le serveur", value: remote.photos.count.formatted())
             }
+            NavigationLink("Corbeille") { TrashView() }
             Button("Déconnecter", role: .destructive) { isConfirmingDisconnection = true }
                 .disabled(engine.isRunning)
                 .confirmationDialog(

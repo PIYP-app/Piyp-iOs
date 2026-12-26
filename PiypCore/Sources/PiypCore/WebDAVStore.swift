@@ -80,6 +80,11 @@ public struct WebDAVClient: Sendable {
         try await propfind(file, depth: 0)?.first?.size
     }
 
+    /// Nil when nothing exists at this address.
+    func entry(at url: URL) async throws -> WebDAVEntry? {
+        try await propfind(url, depth: 0)?.first
+    }
+
     /// Creates a folder whose parent exists. Succeeds when the folder is already there.
     func createFolder(_ url: URL) async throws {
         // Some servers refuse MKCOL on an existing folder with 403 rather than 405, so look first.
@@ -180,7 +185,7 @@ public actor WebDAVStore: RemoteStore {
     /// Like `prepare()`, but refuses a folder that is already used for something else.
     public func adopt() async throws {
         let entries = try await contents(of: .backup([]))
-        let isOurs = entries.allSatisfy { $0.isFolder && $0.name.wholeMatch(of: #/[0-9]{4}|_index/#) != nil }
+        let isOurs = entries.allSatisfy { $0.isFolder && $0.name.wholeMatch(of: #/[0-9]{4}|_index|_trash/#) != nil }
         guard isOurs else { throw RemoteStoreError.folderInUse }
         try await prepare()
     }
@@ -235,6 +240,49 @@ public actor WebDAVStore: RemoteStore {
     public func download(_ path: RemotePath, to destination: URL) async throws {
         let url = url(of: path, isFolder: false)
         try await retrying { try await self.client.download(url, to: destination) }
+    }
+
+    public func entry(at path: RemotePath) async throws -> RemoteEntry? {
+        let url = url(of: path, isFolder: false)
+        return try await retrying { try await self.client.entry(at: url) }.map {
+            RemoteEntry(name: path.name, isFolder: $0.isFolder, size: $0.size, modified: $0.modified)
+        }
+    }
+
+    public func move(_ source: RemotePath, to destination: RemotePath) async throws {
+        let from = url(of: source, isFolder: false), to = url(of: destination, isFolder: false)
+        try await retrying {
+            if try await self.client.entry(at: to) != nil {
+                // Moved by an attempt whose answer was lost.
+                if try await self.client.entry(at: from) == nil { return }
+                throw RemoteStoreError.fileExists(name: destination.name)
+            }
+            try await self.createParent(of: destination)
+            try await self.client.move(from, to: to, overwrites: false)
+        }
+    }
+
+    public func remove(_ path: RemotePath) async throws {
+        guard path.isInTrash else { throw RemoteStoreError.accessDenied }
+        let url = url(of: path, isFolder: path.components.count == 2 && !path.name.hasSuffix(".json"))
+        try await retrying {
+            guard try await self.client.entry(at: url) != nil else { return }
+            try await self.client.delete(url)
+            // A folder can be deleted in part, which WebDAV reports as a success.
+            if try await self.client.entry(at: url) != nil { throw RemoteStoreError.server(status: 500) }
+        }
+    }
+
+    /// Starts from the folder itself, because a kDrive refuses to create anything at its top.
+    private func createParent(of path: RemotePath) async throws {
+        let components = (path.base == .backup ? backupFolder : []) + path.components.dropLast()
+        var missing: [URL] = []
+        for count in stride(from: components.count, to: 0, by: -1) {
+            let url = Self.url(of: Array(components.prefix(count)), from: client.account.serverURL, isFolder: true)
+            if try await client.entry(at: url) != nil { break }
+            missing.append(url)
+        }
+        for url in missing.reversed() { try await client.createFolder(url) }
     }
 
     private nonisolated func url(of path: RemotePath, isFolder: Bool) -> URL {

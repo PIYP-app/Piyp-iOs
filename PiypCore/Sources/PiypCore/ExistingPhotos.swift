@@ -6,6 +6,10 @@ import Foundation
 public enum ExistingPhotos {
     static let identifierPrefix = "file:"
 
+    static func identifier(for path: RemotePath) -> String {
+        identifierPrefix + path.components.joined(separator: "/")
+    }
+
     private static let imageExtensions: Set = [
         "jpg", "jpeg", "heic", "heif", "png", "gif", "webp", "avif", "tif", "tiff", "dng",
     ]
@@ -75,7 +79,7 @@ public enum ExistingPhotos {
             }
             photos.append(
                 RemotePhoto(
-                    id: identifierPrefix + path.components.joined(separator: "/"),
+                    id: identifier(for: path),
                     date: CaptureDate.fromFileName(file.name, timeZone: timeZone) ?? file.modified,
                     kind: kind, width: 0, height: 0, duration: 0, latitude: nil, longitude: nil, files: parts))
         }

@@ -26,6 +26,18 @@ final class RemoteLibrary: BackgroundWork {
         }
     }
 
+    enum DeletionError: LocalizedError {
+        case backupRunning
+        case disconnected
+
+        var errorDescription: String? {
+            switch self {
+            case .backupRunning: "Une sauvegarde est en cours. Attends la fin, ou arrête-la, pour supprimer du stockage."
+            case .disconnected: "Aucun stockage n'est connecté."
+            }
+        }
+    }
+
     private struct CachedScan: Codable {
         let folders: [RemotePath]
         let photos: [RemotePhoto]
@@ -42,6 +54,11 @@ final class RemoteLibrary: BackgroundWork {
     private(set) var message: String?
     /// Photos whose thumbnail has not been made yet.
     private(set) var unreadCount = 0
+
+    /// Photos deleted from the server that can still be restored, as of the last `loadTrash()`.
+    private(set) var trash: [RemoteTrash.Item] = []
+    /// Has to know which photos leave the server.
+    weak var backup: BackupEngine?
 
     // Progress of `start()`.
     private(set) var pendingCount = 0
@@ -62,6 +79,8 @@ final class RemoteLibrary: BackgroundWork {
     private var lastScan = Date.distantPast
     private var unread: [RemotePhoto] = []
     /// Read, but not stored on the server yet.
+    /// Being deleted, and so already hidden.
+    private var deleting: Set<String> = []
     private var prepared: [String: RemoteCatalog.NewPhoto] = [:]
     private var preparing: [String: Task<RemoteCatalog.NewPhoto, any Error>] = [:]
     private var downloads: [String: Task<URL, any Error>] = [:]
@@ -116,7 +135,7 @@ final class RemoteLibrary: BackgroundWork {
             if folders != scan.folders || rescans || lastScan.timeIntervalSinceNow < -Self.scanInterval {
                 scan = CachedScan(folders: folders, photos: try await ExistingPhotos.scan(folders, on: store))
                 lastScan = .now
-                try? JSONEncoder().encode(scan).write(to: localFile("scan.json"), options: .atomic)
+                saveScan()
             }
             await merge()
             if !isRunning { message = nil }
@@ -127,6 +146,8 @@ final class RemoteLibrary: BackgroundWork {
 
     /// Files that were on the server before Piyp, by size, to avoid sending a photo again.
     func existingFiles() async throws -> [Int64: [RemotePath]] {
+        // One of them may be on its way to the trash.
+        while let syncing { await syncing.value }
         let folders = sourceFolders()
         guard !folders.isEmpty else { return [:] }
         if folders != scan.folders { await refresh(rescans: true) }
@@ -138,8 +159,8 @@ final class RemoteLibrary: BackgroundWork {
     private func merge() async {
         let (catalog, scanned) = (listed + prepared.values.map(\.photo), scan.photos)
         let result = await Self.merge(catalog: catalog, scanned: scanned)
-        photos = result.photos
-        unread = result.unread
+        photos = result.photos.filter { !deleting.contains($0.id) }
+        unread = result.unread.filter { !deleting.contains($0.id) }
         unreadCount = unread.count
     }
 
@@ -174,6 +195,7 @@ final class RemoteLibrary: BackgroundWork {
         scan = CachedScan(folders: [], photos: [])
         lastScan = .distantPast
         prepared = [:]
+        (deleting, trash) = ([], [])
         unreadCount = 0
         message = nil
         images.removeAllObjects()
@@ -197,6 +219,10 @@ final class RemoteLibrary: BackgroundWork {
     func saveLocalState() {
         guard store != nil else { return }
         try? JSONEncoder().encode(Array(prepared.values)).write(to: localFile("prepared.json"), options: .atomic)
+    }
+
+    private func saveScan() {
+        try? JSONEncoder().encode(scan).write(to: localFile("scan.json"), options: .atomic)
     }
 
     private func localFile(_ name: String) -> URL {
@@ -364,6 +390,98 @@ final class RemoteLibrary: BackgroundWork {
                 try startNext()
             }
         }
+    }
+
+    // MARK: - Trash
+
+    /// Moves a photo to the trash of the server. It disappears at once, and comes back if that fails.
+    func delete(_ photo: RemotePhoto) async throws {
+        guard backup?.isRunning != true else { throw DeletionError.backupRunning }
+        deleting.insert(photo.id)
+        photos.removeAll { $0.id == photo.id }
+        do {
+            try await exclusively { store, catalog in
+                let entries = try await self.entries(deletedWith: photo, in: catalog)
+                let ids = Set(entries.map(\.photo.id))
+                try await self.backup?.forget(Array(ids), destination: store.destinationID)
+                try await RemoteTrash(store: store).add(entries)
+
+                guard store.destinationID == self.store?.destinationID else { return }
+                self.scan = CachedScan(
+                    folders: self.scan.folders, photos: self.scan.photos.filter { !$0.sharesFile(with: photo) })
+                self.saveScan()
+                for id in ids { self.prepared[id] = nil }
+                self.saveLocalState()
+                self.listed.removeAll { ids.contains($0.id) }
+                if let listed = try? await catalog.sync() { self.listed = listed }
+            }
+        } catch {
+            deleting.remove(photo.id)
+            await merge()
+            throw error
+        }
+        deleting.remove(photo.id)
+        await merge()
+    }
+
+    /// The photo, and the other entries that use the same files, for example from an older iPhone.
+    private func entries(
+        deletedWith photo: RemotePhoto, in catalog: RemoteCatalog
+    ) async throws -> [RemoteCatalog.NewPhoto] {
+        var entries: [RemoteCatalog.NewPhoto] = []
+        // The viewer may hold a version from before the photo was read.
+        let current = listed.first { $0.id == photo.id } ?? photo
+        for entry in [current] + listed.filter({ $0.id != photo.id && $0.sharesFile(with: photo) }) {
+            if let prepared = prepared[entry.id] {
+                entries.append(prepared)
+                continue
+            }
+            var thumbnail: Data?
+            do {
+                thumbnail = try await catalog.thumbnail(for: entry.id)
+            } catch RemoteStoreError.server(status: 404) {
+                // Lost, which is no reason to keep the photo.
+            }
+            entries.append(RemoteCatalog.NewPhoto(photo: entry, thumbnail: thumbnail))
+        }
+        return entries
+    }
+
+    func loadTrash() async throws {
+        trash = try await exclusively { store, _ in
+            try await RemoteTrash(store: store).items(known: self.trash)
+        }
+    }
+
+    func restore(_ item: RemoteTrash.Item) async throws {
+        try await exclusively { store, _ in try await RemoteTrash(store: store).restore(item) }
+        trash.removeAll { $0.id == item.id }
+        await refresh(rescans: true)
+    }
+
+    /// Cannot be undone.
+    func deleteForGood(_ item: RemoteTrash.Item) async throws {
+        try await exclusively { store, _ in try await RemoteTrash(store: store).delete(item) }
+        trash.removeAll { $0.id == item.id }
+    }
+
+    /// Runs outside of any sync, whose result would otherwise be out of date, and goes on for a
+    /// moment if the person leaves the app.
+    private func exclusively<Value: Sendable>(
+        _ work: @escaping @MainActor (any RemoteStore, RemoteCatalog) async throws -> Value
+    ) async throws -> Value {
+        while let syncing { await syncing.value }
+        let task = Task {
+            guard let catalog = try openCatalog(), let store else { throw DeletionError.disconnected }
+            let time = BackgroundTime()
+            defer { time.end() }
+            return try await work(store, catalog)
+        }
+        syncing = Task {
+            _ = await task.result
+            syncing = nil
+        }
+        return try await task.value
     }
 
     // MARK: - Originals

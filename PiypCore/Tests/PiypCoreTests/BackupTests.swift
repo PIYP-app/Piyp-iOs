@@ -68,5 +68,10 @@ import Testing
         try await reopened.move(from: "a", to: "b")
         #expect(try await reopened.backedUp(destination: "a").isEmpty)
         #expect(try await reopened.backedUp(destination: "b") == saved)
+
+        try await reopened.forget(asset.id, destination: "a")
+        #expect(try await reopened.backedUp(destination: "b") == saved)
+        try await reopened.forget(asset.id, destination: "b")
+        #expect(try await reopened.backedUp(destination: "b").isEmpty)
     }
 }

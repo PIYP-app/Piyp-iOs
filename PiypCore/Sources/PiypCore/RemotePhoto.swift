@@ -52,6 +52,22 @@ public struct RemotePhoto: Codable, Sendable, Identifiable, Equatable {
     /// True for a photo that was already on the server, see `ExistingPhotos`.
     public var isExisting: Bool { id.hasPrefix(ExistingPhotos.identifierPrefix) }
 
+    /// Whether deleting one of them would break the other.
+    public func sharesFile(with other: RemotePhoto) -> Bool {
+        files.contains { file in other.files.contains { $0.path == file.path } }
+    }
+
+    /// The same photo with its files at their new places. Files without one are gone.
+    func moved(to paths: [RemotePath: RemotePath]) -> RemotePhoto? {
+        let files = files.compactMap { file in
+            paths[file.path].map { File(role: file.role, path: $0, size: file.size) }
+        }
+        guard let first = files.first else { return nil }
+        return RemotePhoto(
+            id: isExisting ? ExistingPhotos.identifier(for: first.path) : id, date: date, kind: kind,
+            width: width, height: height, duration: duration, latitude: latitude, longitude: longitude, files: files)
+    }
+
     /// The file to show: the edited version if there is one.
     public var displayFile: File? {
         files.first { $0.role == .edited } ?? files.first { $0.role == .original } ?? files.first

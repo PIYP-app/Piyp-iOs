@@ -49,6 +49,11 @@ public actor BackupLedger {
             [.text(destination), .text(asset.id), .real(asset.modified)])
     }
 
+    /// Makes the next backup send this asset again, if it is still on the iPhone.
+    public func forget(_ assetID: String, destination: String) throws {
+        try execute("DELETE FROM backed_up WHERE destination = ? AND asset_id = ?", [.text(destination), .text(assetID)])
+    }
+
     /// Modification date of each asset at the time of its last backup, by asset identifier.
     public func backedUp(destination: String) throws -> [String: Double] {
         var result: [String: Double] = [:]
