@@ -94,6 +94,15 @@ jobs:
         env:
           TEST_RUNNER_PIYP_WEBDAV_URL: https://localhost:8443/
         run: |
+          # Notes what the app and the Mac are doing, to explain an app that stops answering.
+          while sleep 15; do
+            pid=$(pgrep -nx Piyp) || continue
+            echo "=== $(date -u +%T)"
+            ps -Aceo pcpu,comm -r | sed -n 2,7p
+            sudo sample "$pid" 1 10 -mayDie 2>/dev/null | awk '/main-thread/ { on = 1 } on && NR > 1 && /Thread_/ && !/main-thread/ { exit } on' \
+              | cut -c 1-200 | head -n 70
+          done > "$RUNNER_TEMP/activity.log" 2>&1 &
+          watcher=$!
           # The UI tests come first: they accept the photo access prompt if the grant did not hold.
           status=0
           for tests in PiypUITests PiypTests; do
@@ -101,10 +110,14 @@ jobs:
               -derivedDataPath build -parallel-testing-enabled NO -only-testing:$tests \
               -resultBundlePath build/$tests.xcresult || status=$?
           done
+          kill $watcher
           exit $status
       - name: Show the log of the WebDAV server
         if: failure()
         run: tail -n 100 "$RUNNER_TEMP/dav.log"
+      - name: Show the activity of the app
+        if: failure() && steps.test.outcome == 'failure'
+        run: cat "$RUNNER_TEMP/activity.log"
       - name: Export screenshots
         if: always() && steps.test.outcome != 'skipped'
         run: xcrun xcresulttool export attachments --path build/PiypUITests.xcresult --output-path build/screenshots
