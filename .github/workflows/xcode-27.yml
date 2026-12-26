@@ -1,0 +1,26 @@
+name: Xcode 27
+
+# The CI uses Xcode 26, which leaves out the code that groups faces. This checks that it builds.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [Piyp/People/**, .github/workflows/xcode-27.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: xcode-27-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          xcodebuild build -project Piyp.xcodeproj -scheme Piyp -destination 'generic/platform=iOS' \
+            -derivedDataPath build -quiet CODE_SIGNING_ALLOWED=NO

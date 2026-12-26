@@ -16,8 +16,9 @@ concurrency:
 jobs:
   testflight:
     name: TestFlight
-    # GitHub is often short of Apple silicon Macs, and then cancels the jobs that wait for one.
-    runs-on: macos-26-intel
+    # The version that is sent needs the iOS 27 SDK to group faces. GitHub only has it on Apple silicon
+    # Macs, is often short of them, and then cancels the jobs that wait. Checks use an Intel one.
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && 'xcode-27' || 'macos-26-intel' }}
     timeout-minutes: 40
     env:
       TEAM: H3XQMYT5R6

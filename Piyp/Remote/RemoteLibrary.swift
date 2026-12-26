@@ -238,6 +238,24 @@ final class RemoteLibrary: BackgroundWork {
         return image
     }
 
+    /// Runs of photos that have a thumbnail, spread over the whole library. Neighbours are read from the
+    /// server together, so this costs few requests.
+    func thumbnailSample(runs: Int = 10, of length: Int = 32) -> [RemotePhoto] {
+        let unread = Set(unread.map(\.id))
+        let photos = photos.filter { $0.kind != .video && !unread.contains($0.id) }
+        guard photos.count > runs * length else { return photos }
+        return (0..<runs).flatMap { run in
+            let start = run * (photos.count - length) / max(runs - 1, 1)
+            return photos[start..<(start + length)]
+        }
+    }
+
+    /// The encoded thumbnail, if it has already been made.
+    func thumbnailData(for photo: RemotePhoto) async throws -> Data? {
+        if let photo = prepared[photo.id] { return photo.thumbnail }
+        return try await catalog?.thumbnail(for: photo.id)
+    }
+
     /// Reads a photo for the first time.
     private func prepare(_ photo: RemotePhoto) async throws -> RemoteCatalog.NewPhoto {
         if let result = prepared[photo.id] { return result }
@@ -387,6 +405,12 @@ final class RemoteLibrary: BackgroundWork {
         downloads[key] = download
         defer { downloads[key] = nil }
         return try await download.value
+    }
+
+    /// Downloads the file to show, without keeping it in the cache.
+    func download(_ photo: RemotePhoto, to url: URL) async throws {
+        guard let file = photo.displayFile, let store else { throw CocoaError(.fileNoSuchFile) }
+        try await store.download(file.path, to: url)
     }
 
     /// Streams the video when the server allows it, or downloads it first. The second value has to
