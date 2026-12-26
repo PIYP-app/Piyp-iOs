@@ -1,94 +1,93 @@
 # Piyp
 
-Tes photos, sur ton iPhone et sur ton propre stockage. Piyp remplace l'app Photos et sauvegarde les
-originaux sur un kDrive ou sur n'importe quel serveur WebDAV, sans abonnement iCloud.
+Your photos, on your iPhone and on your own storage. Piyp replaces the Photos app and backs up your
+originals to a kDrive or any other WebDAV server, without an iCloud subscription.
 
-L'app est écrite en Swift et n'a aucune dépendance externe. Elle succède à la
-[version Flutter](https://github.com/PIYP-app/piyp).
+The app is written in Swift and has no external dependency. It follows the
+[Flutter version](https://github.com/PIYP-app/piyp). Its interface is in French.
 
-## Ce qu'elle fait
+## What it does
 
-- **Photos** : toute la photothèque par mois, zoom à deux doigts, visionneuse avec Live Photos, HDR et
-  vidéos, favoris, partage, suppression, informations de prise de vue.
-- **Photos sur le serveur** : celles qui ne sont plus sur l'iPhone restent dans la photothèque et sur la
-  carte. Seule leur miniature est lue, l'original se télécharge à l'ouverture.
-- **Lieux** : les photos géolocalisées sur une carte.
-- **Avec ou sans les photos de l'iPhone** : l'app marche avec le stockage seul. Elle ne demande l'accès à
-  la photothèque que si on touche *Afficher les photos de cet iPhone*.
-- **Sauvegarde** : envoi des originaux (RAW, vidéo des Live Photos et version retouchée compris) dans
-  `Piyp/AAAA/MM/`. Elle continue quand on quitte l'app, et peut tourner pendant la charge si
-  on l'active.
+- **Photos**: your whole library by month, pinch to zoom, and a viewer with Live Photos, HDR, videos,
+  favourites, sharing, deletion and capture details.
+- **Photos on the server**: the ones that are no longer on the iPhone stay in the library and on the map.
+  Only their thumbnail is read. The original is downloaded when you open it.
+- **Places**: photos with a location, on a map.
+- **With or without the photos of the iPhone**: the app works with the storage alone. It only asks for
+  access to the photo library when you tap *Afficher les photos de cet iPhone*.
+- **Backup**: sends the originals (including RAW files, the video of Live Photos and the edited version) to
+  `Piyp/YYYY/MM/`. It continues when you leave the app, and can run while charging if you turn that on.
 
-## Lancer l'app
+## Run the app
 
-Il faut Xcode 26 ou plus récent, et un iPhone sous iOS 26.
+You need Xcode 26 or later, and an iPhone with iOS 26.
 
-1. Ouvre `Piyp.xcodeproj`.
-2. Dans *Signing & Capabilities*, choisis ton équipe.
-3. Branche l'iPhone et lance.
+1. Open `Piyp.xcodeproj`.
+2. In *Signing & Capabilities*, choose your team.
+3. Connect the iPhone and run.
 
-## Envoyer sur TestFlight, sans Mac
+## Send it to TestFlight, without a Mac
 
-Le workflow [TestFlight](.github/workflows/testflight.yml) compile, signe et envoie l'app depuis GitHub.
+The [TestFlight](.github/workflows/testflight.yml) workflow builds, signs and uploads the app from GitHub.
 
-1. Sur [developer.apple.com](https://developer.apple.com/account/resources/identifiers/list), crée
-   l'App ID explicite `app.piyp.ios`. L'équipe doit être celle du projet, `H3XQMYT5R6`.
-2. Dans [App Store Connect](https://appstoreconnect.apple.com/apps), crée une app iOS avec cet identifiant.
-3. Dans *Utilisateurs et accès > Intégrations > API App Store Connect*, crée une clé d'équipe avec le
-   rôle Admin, nécessaire à la signature gérée par Apple.
-4. Dans les secrets Actions du dépôt, ajoute `ASC_KEY_ID`, `ASC_ISSUER_ID` et `ASC_PRIVATE_KEY`
-   (le contenu entier du fichier `.p8`). Ne mets cette clé nulle part ailleurs.
-5. Dans l'onglet *Actions*, lance *TestFlight* depuis `main`.
-6. Dans l'onglet *TestFlight* de l'app, crée un groupe de test interne et ajoute-toi.
+1. On [developer.apple.com](https://developer.apple.com/account/resources/identifiers/list), create the
+   explicit App ID `app.piyp.ios`. The team must be the one of the project, `H3XQMYT5R6`.
+2. In [App Store Connect](https://appstoreconnect.apple.com/apps), create an iOS app with that identifier.
+3. In *Users and Access > Integrations > App Store Connect API*, create a team key with the Admin role,
+   which signing managed by Apple requires.
+4. In the Actions secrets of the repository, add `ASC_KEY_ID`, `ASC_ISSUER_ID` and `ASC_PRIVATE_KEY` (the
+   whole content of the `.p8` file). Never put this key anywhere else.
+5. In the *Actions* tab, run *TestFlight* from `main`.
+6. In the *TestFlight* tab of the app, create an internal testing group and add yourself.
 
-## Connecter un kDrive
+## Connect a kDrive
 
-1. Repère l'ID du kDrive : c'est le nombre après `/drive/` dans son adresse web.
-2. Crée un mot de passe d'application dans ton compte Infomaniak.
-3. Dans l'onglet *Sauvegarde*, entre l'ID, ton e-mail et ce mot de passe, puis choisis un dossier.
+1. Find the ID of the kDrive: it is the number after `/drive/` in its web address.
+2. Create an application password in your Infomaniak account.
+3. In the *Sauvegarde* tab, enter the ID, your email and that password, then choose a folder.
 
-Le WebDAV n'est pas disponible avec
-[certaines offres kSuite](https://www.infomaniak.com/fr/support/faq/2409/se-connecter-a-kdrive-par-webdav).
+WebDAV is not available with
+[some kSuite plans](https://www.infomaniak.com/fr/support/faq/2409/se-connecter-a-kdrive-par-webdav).
 
-## Garanties et limites de la sauvegarde
+## What the backup guarantees, and its limits
 
-- Piyp ne supprime jamais rien pendant une sauvegarde, ni sur l'iPhone ni sur le serveur.
-- Un fichier est envoyé sous un nom temporaire, puis renommé une fois sa taille vérifiée. WebDAV ne
-  fournit pas d'empreinte du contenu, donc la vérification porte sur la taille.
-- Le nom contient une empreinte du contenu : réinstaller l'app ne crée pas de doublons.
-- WebDAV ne sait pas reprendre un envoi : une vidéo interrompue repart de zéro.
-- Une photo supprimée de l'iPhone reste sur le serveur, donc dans Piyp. L'effacer du serveur se fait
-  pour l'instant depuis kDrive.
-- Une photo de l'iPhone déjà présente à l'identique dans un dossier ajouté n'est pas renvoyée. Son
-  seul exemplaire distant est alors dans ce dossier : ne le vide pas.
+- Piyp never deletes anything during a backup, neither on the iPhone nor on the server.
+- A file is sent under a temporary name, then renamed once its size has been checked. WebDAV gives no
+  hash of the content, so only the size is verified.
+- The name contains a hash of the content, so reinstalling the app does not create duplicates.
+- WebDAV cannot resume an upload: an interrupted video starts again from zero.
+- A photo deleted from the iPhone stays on the server, and so in Piyp. For now, delete it from kDrive to
+  remove it from the server.
+- A photo of the iPhone that is already in an added folder, byte for byte, is not sent again. Its only
+  remote copy is then in that folder: do not empty it.
 
-## Comment les miniatures se chargent
+## How thumbnails load
 
-Il n'y a aucun serveur intermédiaire. Pendant la sauvegarde, l'iPhone écrit dans `Piyp/_index/`, par
-groupes de 128 photos :
+There is no server in between. During a backup, the iPhone writes to `Piyp/_index/`, in groups of 128
+photos:
 
-- `<id>.thumbs` : les miniatures, bout à bout ;
-- `<id>.json` : date, lieu, dimensions, chemins, et position de chaque miniature.
+- `<id>.thumbs`: the thumbnails, one after the other;
+- `<id>.json`: date, place, dimensions, paths, and the position of each thumbnail.
 
-Ces fichiers ne changent plus ensuite. À l'ouverture, l'app liste le dossier et ne lit que les `.json`
-qu'elle ne connaît pas. Au défilement, elle lit 32 miniatures par requête (`Range`), puis les garde en
-cache. Si le serveur ignore `Range`, elle lit le paquet entier.
+These files never change afterwards. When it opens, the app lists the folder and only reads the `.json`
+files it does not know. While you scroll, it reads 32 thumbnails per request (`Range`), then keeps them in
+a cache. If the server ignores `Range`, it reads the whole pack.
 
-### Photos déjà sur le serveur
+### Photos already on the server
 
-Dans l'onglet *Sauvegarde*, on peut ajouter des dossiers remplis par une autre app. Leurs photos
-s'affichent tout de suite, classées par la date de leur nom ou de leur modification. La première fois
-qu'une photo passe à l'écran, l'app la télécharge, lit sa vraie date et son lieu, et crée sa
-miniature. Celle-ci rejoint `_index`, donc ce téléchargement n'a lieu qu'une fois. L'app peut aussi le
-faire d'avance, à la demande ou pendant la charge. Les vidéos sont lues par morceaux.
+In the *Sauvegarde* tab, you can add folders filled by another app. Their photos show up at once, sorted
+by the date in their name or by their modification date. The first time a photo comes on screen, the app
+downloads it, reads its real date and place, and makes its thumbnail. The thumbnail goes to `_index`, so
+this download only happens once. The app can also do it in advance, on request or while charging. Videos
+are read in parts.
 
 ## Code
 
-| Dossier | Rôle |
+| Folder | Role |
 | --- | --- |
-| `PiypCore` | Paquet Swift sans interface : WebDAV, index et miniatures, nommage, historique. `swift test --package-path PiypCore` |
-| `Piyp/Library`, `Piyp/Viewer`, `Piyp/Places` | Photothèque, visionneuse, carte |
-| `Piyp/Remote` | Photos du serveur : miniatures, originaux, vidéos en streaming |
-| `Piyp/Backup` | Export des originaux, moteur de sauvegarde, tâches de fond, connexion |
+| `PiypCore` | Swift package without interface: WebDAV, index and thumbnails, naming, history. `swift test --package-path PiypCore` |
+| `Piyp/Library`, `Piyp/Viewer`, `Piyp/Places` | Library, viewer, map |
+| `Piyp/Remote` | Photos of the server: thumbnails, originals, streamed videos |
+| `Piyp/Backup` | Export of the originals, backup engine, background tasks, connection |
 
-Pour ajouter un autre stockage, il suffit d'implémenter `RemoteStore`.
+To add another kind of storage, implement `RemoteStore`.
