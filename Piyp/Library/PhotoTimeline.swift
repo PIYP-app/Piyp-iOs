@@ -182,7 +182,9 @@ struct PhotoTimeline: @unchecked Sendable {
     func subset(withIdentifiers identifiers: [String]) async -> PhotoTimeline {
         let identifiers = Set(identifiers)
         return await Self.make(
-            assets: PHAsset.fetchAssets(withLocalIdentifiers: Array(identifiers), options: Self.fetchOptions),
+            assets: PhotoLibrary.isReadable
+                ? PHAsset.fetchAssets(withLocalIdentifiers: Array(identifiers), options: Self.fetchOptions)
+                : PHFetchResult<PHAsset>(),
             remote: remote.filter { identifiers.contains($0.id) })
     }
 }

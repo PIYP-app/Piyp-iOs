@@ -105,8 +105,20 @@ actor FakeWebDAVServer: HTTPTransport {
             progress(Int64(data.count))
             return answer(request, 201)
         case "MOVE":
+            let target = Self.path(URL(string: request.value(forHTTPHeaderField: "Destination")!)!)
+            if request.value(forHTTPHeaderField: "Overwrite") == "F", folders.contains(target) || files[target] != nil {
+                return answer(request, 412)
+            }
+            if folders.contains(path) {
+                func moved(_ item: String) -> String {
+                    item == path || item.hasPrefix(path + "/") ? target + item.dropFirst(path.count) : item
+                }
+                folders = Set(folders.map(moved))
+                files = Dictionary(uniqueKeysWithValues: files.map { (moved($0.key), $0.value) })
+                return answer(request, 201)
+            }
             guard let data = files.removeValue(forKey: path) else { return answer(request, 404) }
-            files[Self.path(URL(string: request.value(forHTTPHeaderField: "Destination")!)!)] = data
+            files[target] = data
             return answer(request, 201)
         case "DELETE":
             return answer(request, files.removeValue(forKey: path) == nil ? 404 : 204)

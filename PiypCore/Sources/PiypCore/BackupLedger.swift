@@ -60,6 +60,11 @@ public actor BackupLedger {
         return result
     }
 
+    /// Follows the backup folder when it moves.
+    public func move(from old: String, to new: String) throws {
+        try execute("UPDATE OR REPLACE backed_up SET destination = ? WHERE destination = ?", [.text(new), .text(old)])
+    }
+
     private func execute(_ sql: String, _ values: [Value], row: (OpaquePointer) -> Void = { _ in }) throws {
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }

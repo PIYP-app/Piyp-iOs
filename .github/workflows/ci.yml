@@ -15,7 +15,7 @@ concurrency:
 jobs:
   core:
     name: PiypCore
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -39,31 +39,55 @@ jobs:
 
   app:
     name: App
-    runs-on: macos-26
-    timeout-minutes: 40
+    # GitHub is often short of Apple silicon Macs, and then cancels the jobs that wait for one.
+    runs-on: macos-26-intel
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
-      - name: Start a simulator
+      - name: Choose a simulator
         run: |
           xcodebuild -version
           udid=$(xcrun simctl list devices available --json \
             | jq -r '[.devices | to_entries[] | select(.key | contains("iOS-26")) | .value[] | select(.name == "iPhone 17")][-1].udid')
           test "$udid" != null
           echo "UDID=$udid" >> "$GITHUB_ENV"
-          xcrun simctl boot "$udid"
       - name: Build
         run: |
           xcodebuild build-for-testing -project Piyp.xcodeproj -scheme Piyp -destination "id=$UDID" \
             -derivedDataPath build -quiet
-      - name: Test
-        id: test
-        timeout-minutes: 20
+      - name: Start a simulator, with photos
         run: |
-          xcrun simctl bootstatus "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
           swift Scripts/make-sample-photos.swift build/samples
           xcrun simctl addmedia "$UDID" build/samples/*.JPG
           xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Piyp.app
           xcrun simctl privacy "$UDID" grant photos app.piyp.ios
+      - name: Start a WebDAV server that the simulator trusts
+        run: |
+          python3 -m venv "$RUNNER_TEMP/dav"
+          "$RUNNER_TEMP/dav/bin/pip" install --quiet wsgidav cheroot
+          mkdir -p "$RUNNER_TEMP/files/Private/Photos"
+          cp build/samples/IMG_0001.JPG "$RUNNER_TEMP/files/Private/Photos/IMG_20200102_100000.jpg"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=localhost \
+            -addext subjectAltName=DNS:localhost -addext extendedKeyUsage=serverAuth \
+            -keyout "$RUNNER_TEMP/key.pem" -out "$RUNNER_TEMP/cert.pem"
+          xcrun simctl keychain "$UDID" add-root-cert "$RUNNER_TEMP/cert.pem"
+          cat > "$RUNNER_TEMP/dav.json" <<JSON
+          {"host": "127.0.0.1", "port": 8443, "server": "cheroot",
+           "ssl_certificate": "$RUNNER_TEMP/cert.pem", "ssl_private_key": "$RUNNER_TEMP/key.pem",
+           "provider_mapping": {"/": "$RUNNER_TEMP/files"},
+           "simple_dc": {"user_mapping": {"*": {"piyp": {"password": "secret"}}}},
+           "http_authenticator": {"accept_basic": true, "accept_digest": false, "default_to_digest": false}}
+          JSON
+          nohup "$RUNNER_TEMP/dav/bin/wsgidav" --config="$RUNNER_TEMP/dav.json" > "$RUNNER_TEMP/dav.log" 2>&1 &
+          curl --silent --show-error --cacert "$RUNNER_TEMP/cert.pem" --user piyp:secret --retry 20 \
+            --retry-connrefused --retry-delay 1 --output /dev/null https://localhost:8443/
+      - name: Test
+        id: test
+        timeout-minutes: 35
+        env:
+          TEST_RUNNER_PIYP_WEBDAV_URL: https://localhost:8443/
+        run: |
           # The UI tests come first: they accept the photo access prompt if the grant did not hold.
           status=0
           for tests in PiypUITests PiypTests; do

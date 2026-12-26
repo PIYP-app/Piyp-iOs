@@ -4,6 +4,7 @@ import XCTest
 @MainActor
 final class PiypUITests: XCTestCase {
     private let app = XCUIApplication()
+    private var access: XCUIElement { app.buttons["Afficher les photos de cet iPhone"] }
 
     override func setUp() async throws {
         continueAfterFailure = false
@@ -13,7 +14,14 @@ final class PiypUITests: XCTestCase {
         let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
         let photo = app.cells["photo"].firstMatch
         let deadline = Date.now.addingTimeInterval(90)
+        var hasAsked = false
         while !photo.exists, Date.now < deadline {
+            if !hasAsked, access.exists {
+                // Only once: a tap on the app while the prompt is up makes XCTest refuse the access.
+                hasAsked = true
+                access.tap()
+                XCTAssertTrue(prompt.waitForExistence(timeout: 60))
+            }
             if prompt.exists { prompt.buttons["Allow Full Access"].tap() }
             try await Task.sleep(for: .milliseconds(500))
         }
@@ -39,12 +47,96 @@ final class PiypUITests: XCTestCase {
         XCTAssertTrue(app.tabBars.buttons["Lieux"].waitForExistence(timeout: 10))
     }
 
-    func testShowsPlaces() {
+    func testShowsPlaces() async throws {
         app.tabBars.buttons["Lieux"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["map"].firstMatch.waitForExistence(timeout: 20))
+        let photo = app.buttons["map-photo"].firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 60))
         // Leaves the thumbnails time to appear on the map.
-        _ = app.staticTexts["never"].waitForExistence(timeout: 5)
+        try await Task.sleep(for: .seconds(8))
         capture("4-lieux")
+    }
+
+    /// From the first connection to moving the working folder, on a server that holds one photo.
+    func testConnectsToAServer() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let url = environment["PIYP_WEBDAV_URL"] else { throw XCTSkip("Needs a WebDAV server over HTTPS") }
+        app.tabBars.buttons["Sauvegarde"].tap()
+        app.buttons["Connecter un stockage"].tap()
+        signIn(to: url, as: "piyp")
+
+        // The photos first, then the folder of Piyp, which is not created among them.
+        XCTAssertTrue(app.navigationBars["Choisir un dossier"].waitForExistence(timeout: 30))
+        capture("8-dossiers")
+        let folder = app.cells.buttons["Private"]
+        XCTAssertTrue(folder.waitForExistence(timeout: 15))
+        dismissPasswordPrompt()
+        folder.tap()
+        XCTAssertTrue(app.navigationBars["Private"].waitForExistence(timeout: 15))
+        capture("8-photos-en-ligne")
+        app.cells.buttons["Photos"].tap()
+        app.navigationBars["Photos"].buttons["Choisir"].tap()
+        let form = app.navigationBars["Dossier de travail"]
+        XCTAssertTrue(form.waitForExistence(timeout: 15))
+        XCTAssertTrue(text(containing: "Dossier : Private/Piyp").exists)
+        capture("9-dossier-de-travail")
+        form.buttons["Terminer"].tap()
+        XCTAssertTrue(form.waitForNonExistence(timeout: 30))
+
+        let move = app.buttons["Renommer ou déplacer ce dossier"]
+        scroll(to: move)
+        XCTAssertTrue(text(containing: "Private/Piyp").exists)
+        capture("10-connecte")
+        move.tap()
+        let name = app.textFields["Nom"]
+        XCTAssertTrue(name.waitForExistence(timeout: 15))
+        name.tap()
+        let hasKeyboard = app.keyboards.firstMatch.waitForExistence(timeout: 15)
+        capture("11-renommer")
+        XCTAssertTrue(hasKeyboard)
+        // The tap may put the cursor on either side of the name.
+        name.typeText("Mes")
+        let renamed = try XCTUnwrap(name.value as? String)
+        XCTAssertNotEqual(renamed, "Piyp")
+        form.buttons["Déplacer"].tap()
+        XCTAssertTrue(form.waitForNonExistence(timeout: 30))
+        XCTAssertTrue(text(containing: "Private/\(renamed)").waitForExistence(timeout: 15))
+
+        // Leaves the app as it was, for the tests that come next.
+        let disconnect = app.buttons["Déconnecter"]
+        scroll(to: disconnect)
+        disconnect.tap()
+        let confirmation = app.buttons.matching(identifier: "Déconnecter")
+        XCTAssertTrue(app.staticTexts["Déconnecter ce stockage ?"].waitForExistence(timeout: 10))
+        // The one behind the confirmation cannot be tapped.
+        try XCTUnwrap(confirmation.allElementsBoundByIndex.first(where: \.isHittable)).tap()
+        XCTAssertTrue(app.buttons["Connecter un stockage"].waitForExistence(timeout: 15))
+    }
+
+    private func signIn(to address: String, as username: String) {
+        let field = app.textFields["ID kDrive ou adresse https://"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText(address)
+        app.textFields["E-mail ou identifiant"].tap()
+        app.textFields["E-mail ou identifiant"].typeText(username)
+        app.secureTextFields.firstMatch.tap()
+        app.secureTextFields.firstMatch.typeText("secret")
+        app.buttons["Continuer"].tap()
+    }
+
+    /// iOS offers to save the password, on top of the app, some time after the connection.
+    private func dismissPasswordPrompt() {
+        let refusal = app.buttons["Not Now"]
+        if refusal.waitForExistence(timeout: 45) { refusal.tap() }
+        XCTAssertTrue(refusal.waitForNonExistence(timeout: 15))
+    }
+
+    private func text(containing part: String) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch
+    }
+
+    private func scroll(to element: XCUIElement) {
+        for _ in 0..<6 where !(element.exists && element.isHittable) { app.swipeUp() }
     }
 
     func testRefusesAnUnsafeServer() {
@@ -52,19 +144,31 @@ final class PiypUITests: XCTestCase {
         capture("5-sauvegarde")
         app.buttons["Connecter un stockage"].tap()
 
-        let address = app.textFields["ID kDrive ou adresse https://"]
-        XCTAssertTrue(address.waitForExistence(timeout: 10))
-        address.tap()
-        address.typeText("http://nas.local")
-        app.textFields["E-mail ou identifiant"].tap()
-        app.textFields["E-mail ou identifiant"].typeText("alex")
-        app.secureTextFields.firstMatch.tap()
-        app.secureTextFields.firstMatch.typeText("secret")
-        app.buttons["Continuer"].tap()
+        signIn(to: "http://nas.local", as: "alex")
         XCTAssertTrue(
             app.staticTexts["Entre l'ID de ton kDrive, ou une adresse qui commence par https://."]
                 .waitForExistence(timeout: 5))
         capture("6-connexion")
+    }
+
+    /// The app must be usable with a server alone, so it only asks for the photos on request.
+    func testWaitsBeforeAskingForPhotos() {
+        app.terminate()
+        app.resetAuthorizationStatus(for: .photos)
+        app.launch()
+        XCTAssertTrue(access.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["Connecter un stockage"].exists)
+        app.tabBars.buttons["Lieux"].tap()
+        app.tabBars.buttons["Photos"].tap()
+        let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        XCTAssertFalse(prompt.waitForExistence(timeout: 5))
+        capture("7-sans-acces")
+
+        // Gives the access back, for the tests that come next.
+        access.tap()
+        XCTAssertTrue(prompt.waitForExistence(timeout: 20))
+        prompt.buttons["Allow Full Access"].tap()
+        XCTAssertTrue(app.cells["photo"].firstMatch.waitForExistence(timeout: 30))
     }
 
     private func capture(_ name: String) {

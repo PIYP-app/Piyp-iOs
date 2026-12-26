@@ -61,7 +61,7 @@ final class PhotoViewerController: UIViewController, UIPageViewControllerDataSou
         navigationController?.isToolbarHidden = false
 
         show(currentItem, direction: .forward, animated: false)
-        PHPhotoLibrary.shared().register(self)
+        if PhotoLibrary.isReadable { PHPhotoLibrary.shared().register(self) }
     }
 
     override var prefersStatusBarHidden: Bool { isChromeHidden }

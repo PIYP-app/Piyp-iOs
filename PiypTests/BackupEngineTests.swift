@@ -164,6 +164,18 @@ struct BackupEngineTests {
         #expect(engine.backedUp.isEmpty)
     }
 
+    @Test func showsTheServerWithoutAccessToTheIPhone() async throws {
+        let library = PhotoLibrary(status: { .denied })
+        let photo = RemotePhoto(
+            id: "file:a.jpg", date: .now, kind: .photo, width: 400, height: 300, duration: 0,
+            latitude: nil, longitude: nil, files: [])
+        await library.show(remote: [photo])
+        await library.start()
+        #expect(library.access == .denied)
+        #expect(!library.isLoading)
+        #expect(library.timeline.count == 1)
+    }
+
     /// Photos put on the server by another app: shown at once, read once, and never sent again.
     @Test func handlesPhotosThatWereAlreadyOnTheServer() async throws {
         let store = MemoryStore()

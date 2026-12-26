@@ -1,13 +1,14 @@
 import PiypCore
 import SwiftUI
 
-/// Shows the subfolders of one folder of the server. Use it inside a `NavigationStack` whose
-/// destinations are folders, as `[String]`.
-struct FolderPicker: View {
+/// Shows the subfolders of one folder of the server, inside a `NavigationStack`.
+struct FolderPicker<Step: Hashable>: View {
     /// From the top of the server.
     let folder: [String]
     let store: any RemoteStore
     let explanation: String
+    /// The step of the `NavigationStack` that shows a subfolder.
+    let step: ([String]) -> Step
     let choose: () async throws -> Void
 
     @State private var subfolders: [String]?
@@ -22,7 +23,7 @@ struct FolderPicker: View {
             if let subfolders {
                 Section {
                     ForEach(subfolders, id: \.self) { name in
-                        NavigationLink(value: folder + [name]) {
+                        NavigationLink(value: step(folder + [name])) {
                             Label(name, systemImage: "folder")
                         }
                     }
@@ -91,7 +92,8 @@ struct SourceFolderView: View {
     private func picker(_ folder: [String], _ store: any RemoteStore) -> some View {
         FolderPicker(
             folder: folder, store: store,
-            explanation: "Les photos de ce dossier et de ses sous-dossiers s'afficheront dans Piyp. Rien n'est déplacé."
+            explanation: "Les photos de ce dossier et de ses sous-dossiers s'afficheront dans Piyp. Rien n'est déplacé.",
+            step: { $0 }
         ) {
             if !settings.sourceFolders.contains(folder) { settings.sourceFolders.append(folder) }
             Task { await remote.refresh(rescans: true) }

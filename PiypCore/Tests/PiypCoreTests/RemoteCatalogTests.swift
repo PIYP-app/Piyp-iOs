@@ -13,7 +13,7 @@ import Testing
             client: WebDAVClient(
                 account: WebDAVAccount(serverURL: url, username: "alex@example.com"),
                 password: "secret", transport: server),
-            parent: ["Private"], backoff: Backoff(maximumAttempts: 3) { _ in })
+            folder: ["Private", "Piyp"], backoff: Backoff(maximumAttempts: 3) { _ in })
     }
 
     private func makeCatalog(in directory: URL = .temporaryDirectory.appending(path: UUID().uuidString)) throws

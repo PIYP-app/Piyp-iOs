@@ -9,7 +9,7 @@ struct PiypApp: App {
         let model = AppModel()
         _model = State(initialValue: model)
         // iOS only accepts background task handlers registered before the end of launch.
-        BackupScheduler.registerTasks(backup: model.backup, remote: model.remote)
+        BackupScheduler.registerTasks(backup: model.backup, remote: model.remote, settings: model.settings)
     }
 
     var body: some Scene {
@@ -24,7 +24,7 @@ struct PiypApp: App {
             switch phase {
             case .background:
                 model.remote.saveLocalState()
-                BackupScheduler.scheduleNightlyBackup(settings: model.settings)
+                BackupScheduler.scheduleNightlyWork(settings: model.settings)
             case .active: Task { await model.remote.refresh() }
             default: break
             }

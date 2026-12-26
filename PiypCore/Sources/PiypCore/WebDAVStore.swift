@@ -97,10 +97,11 @@ public struct WebDAVClient: Sendable {
             try await send("PUT", url, headers: ["Content-Type": mimeType], body: .file(file, progress: progress)))
     }
 
-    func move(_ source: URL, to destination: URL) async throws {
+    func move(_ source: URL, to destination: URL, overwrites: Bool = true) async throws {
         try Self.check(
             try await send(
-                "MOVE", source, headers: ["Destination": destination.absoluteString, "Overwrite": "T"]))
+                "MOVE", source,
+                headers: ["Destination": destination.absoluteString, "Overwrite": overwrites ? "T" : "F"]))
     }
 
     func delete(_ url: URL) async throws {
@@ -140,6 +141,7 @@ public struct WebDAVClient: Sendable {
         case 401: throw RemoteStoreError.notSignedIn
         case 403: throw RemoteStoreError.accessDenied
         case 405, 501: throw RemoteStoreError.notWebDAV
+        case 412: throw RemoteStoreError.folderInUse
         case 507: throw RemoteStoreError.storageFull
         default: throw RemoteStoreError.server(status: response.statusCode)
         }
@@ -160,11 +162,11 @@ public actor WebDAVStore: RemoteStore {
     private var knownFolders: Set<URL> = []
     private var hasPartialReads: Bool?
 
-    /// - Parameter parent: existing folder in which Piyp creates its own, from the top of the server.
-    public init(client: WebDAVClient, parent: [String], backoff: Backoff = .exponential) {
+    /// - Parameter folder: where Piyp keeps its files, from the top of the server. Its parent must exist.
+    public init(client: WebDAVClient, folder: [String], backoff: Backoff = .exponential) {
         self.client = client
         self.backoff = backoff
-        backupFolder = parent + ["Piyp"]
+        backupFolder = folder
         let root = Self.url(of: backupFolder, from: client.account.serverURL, isFolder: true)
         destinationID = "webdav:\(client.account.username)@\(root.absoluteString)"
     }
@@ -173,6 +175,31 @@ public actor WebDAVStore: RemoteStore {
         let url = url(of: .backup([]), isFolder: true)
         try await client.createFolder(url)
         knownFolders.insert(url)
+    }
+
+    /// Like `prepare()`, but refuses a folder that is already used for something else.
+    public func adopt() async throws {
+        let entries = try await contents(of: .backup([]))
+        let isOurs = entries.allSatisfy { $0.isFolder && $0.name.wholeMatch(of: #/[0-9]{4}|_index/#) != nil }
+        guard isOurs else { throw RemoteStoreError.folderInUse }
+        try await prepare()
+    }
+
+    /// Moves the folder and all it contains, on the server itself. Every path that Piyp has saved
+    /// starts from this folder, so nothing has to be sent or read again.
+    /// - Returns: the store to use from now on.
+    public func moving(to folder: [String]) async throws -> WebDAVStore {
+        let store = WebDAVStore(client: client, folder: folder, backoff: backoff)
+        let source = url(of: .backup([]), isFolder: true)
+        let target = store.url(of: .backup([]), isFolder: true)
+        if try await client.children(of: source) == nil {
+            // Already moved by an attempt whose answer was lost, or never created.
+            try await store.adopt()
+            return store
+        }
+        guard try await client.children(of: target) == nil else { throw RemoteStoreError.folderInUse }
+        try await client.move(source, to: target, overwrites: false)
+        return store
     }
 
     /// WebDAV has no way to resume, so an interrupted file starts again. The whole sequence is
@@ -210,7 +237,7 @@ public actor WebDAVStore: RemoteStore {
         try await retrying { try await self.client.download(url, to: destination) }
     }
 
-    private func url(of path: RemotePath, isFolder: Bool) -> URL {
+    private nonisolated func url(of path: RemotePath, isFolder: Bool) -> URL {
         let components = path.base == .backup ? backupFolder + path.components : path.components
         return Self.url(of: components, from: client.account.serverURL, isFolder: isFolder)
     }

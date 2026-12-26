@@ -23,8 +23,13 @@ enum BackupScheduler {
     private static let backupIdentifier = "app.piyp.ios.backup.manual"
     private static let thumbnailsIdentifier = "app.piyp.ios.thumbnails.manual"
 
-    static func registerTasks(backup: BackupEngine, remote: RemoteLibrary) {
-        register(nightlyIdentifier) { runNightly([backup, remote], with: $0) }
+    static func registerTasks(backup: BackupEngine, remote: RemoteLibrary, settings: BackupSettings) {
+        register(nightlyIdentifier) { task in
+            var works: [any BackgroundWork] = []
+            if settings.backsUpAtNight { works.append(backup) }
+            if settings.preparesThumbnailsAtNight { works.append(remote) }
+            runNightly(works, with: task)
+        }
         register(backupIdentifier) { follow(backup, with: $0) }
         register(thumbnailsIdentifier) { follow(remote, with: $0) }
     }
@@ -40,8 +45,8 @@ enum BackupScheduler {
     }
 
     /// Asks iOS for a run while the iPhone charges. The system picks the time, usually at night.
-    static func scheduleNightlyBackup(settings: BackupSettings) {
-        guard settings.isNightlyBackupEnabled, settings.isConfigured else {
+    static func scheduleNightlyWork(settings: BackupSettings) {
+        guard settings.backsUpAtNight || settings.preparesThumbnailsAtNight else {
             BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: nightlyIdentifier)
             return
         }
