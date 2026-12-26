@@ -107,6 +107,12 @@ import Testing
         #expect(CaptureDate.fromEXIF("2023:08:12 18:45:01", fraction: "250", offset: "+02:00", timeZone: .gmt)
             == base.addingTimeInterval(0.25))
         #expect(CaptureDate.fromEXIF("2023:08:12 18:45:01", fraction: nil, offset: nil, timeZone: paris) == base)
+        // Taken in Tokyo without a time zone, read in Paris.
+        #expect(CaptureDate.fromEXIF("2023:08:13 01:45:01", fraction: nil, offset: nil,
+            satelliteDate: "2023:08:12", satelliteTime: "16:44:40.00", timeZone: paris) == base)
+        // A position measured seven minutes earlier says nothing about the time zone.
+        #expect(CaptureDate.fromEXIF("2023:08:12 18:45:01", fraction: nil, offset: nil,
+            satelliteDate: "2023:08:12", satelliteTime: "16:38:00", timeZone: paris) == base)
         #expect(CaptureDate.fromEXIF("0000:00:00 00:00:00", fraction: nil, offset: nil) == nil)
     }
 }

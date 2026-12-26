@@ -18,12 +18,14 @@ enum PhotoReader {
         // Orientations 5 to 8 are turned by a quarter.
         let isTurned = (properties[kCGImagePropertyOrientation] as? Int ?? 1) >= 5
         let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any]
+        let gps = properties[kCGImagePropertyGPSDictionary] as? [CFString: Any]
         let date = (exif?[kCGImagePropertyExifDateTimeOriginal] as? String).flatMap {
             CaptureDate.fromEXIF(
                 $0, fraction: exif?[kCGImagePropertyExifSubsecTimeOriginal] as? String,
-                offset: exif?[kCGImagePropertyExifOffsetTimeOriginal] as? String)
+                offset: exif?[kCGImagePropertyExifOffsetTimeOriginal] as? String,
+                satelliteDate: gps?[kCGImagePropertyGPSDateStamp] as? String,
+                satelliteTime: gps?[kCGImagePropertyGPSTimeStamp] as? String)
         }
-        let gps = properties[kCGImagePropertyGPSDictionary] as? [CFString: Any]
         func degrees(_ value: CFString, _ reference: CFString, negative: String) -> Double? {
             guard let degrees = gps?[value] as? Double else { return nil }
             return gps?[reference] as? String == negative ? -degrees : degrees

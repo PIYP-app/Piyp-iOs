@@ -35,7 +35,6 @@ private actor MemoryStore: RemoteStore {
 
     func upload(_ file: BackupFile, progress: @escaping @Sendable (Int64) -> Void) throws -> UploadOutcome {
         if let error { throw error }
-        print("TRACE upload", file.name, file.size)
         let path = key(.backup(file.folder + [file.name]))
         guard files[path] == nil else { return .alreadyPresent }
         let data = try Data(contentsOf: file.localURL)

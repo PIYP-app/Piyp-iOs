@@ -10,6 +10,18 @@ try FileManager.default.createDirectory(at: folder, withIntermediateDirectories:
 /// Latitude and longitude, all north and east.
 let places = [(48.857, 2.352), (45.764, 4.836), (46.204, 6.143), (43.296, 5.370)]
 
+/// All the places share this time zone. The photos only say so through the time of the satellites.
+func formatter(_ format: String, zone: String) -> DateFormatter {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = TimeZone(identifier: zone)
+    formatter.dateFormat = format
+    return formatter
+}
+let localTime = formatter("yyyy:MM:dd HH:mm:ss", zone: "Europe/Paris")
+let satelliteDate = formatter("yyyy:MM:dd", zone: "GMT")
+let satelliteTime = formatter("HH:mm:ss", zone: "GMT")
+
 for number in 0..<24 {
     let isPortrait = number % 3 == 0
     let (width, height) = isPortrait ? (1200, 1600) : (1600, 1200)
@@ -37,6 +49,8 @@ for number in 0..<24 {
         kCGImagePropertyGPSDictionary: [
             kCGImagePropertyGPSLatitude: place.0 + Double(number) / 1000, kCGImagePropertyGPSLatitudeRef: "N",
             kCGImagePropertyGPSLongitude: place.1, kCGImagePropertyGPSLongitudeRef: "E",
+            kCGImagePropertyGPSDateStamp: satelliteDate.string(from: localTime.date(from: date)!),
+            kCGImagePropertyGPSTimeStamp: satelliteTime.string(from: localTime.date(from: date)!),
         ],
     ]
     let url = folder.appending(path: String(format: "IMG_%04d.JPG", number + 1))
