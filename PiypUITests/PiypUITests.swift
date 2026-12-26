@@ -14,12 +14,15 @@ final class PiypUITests: XCTestCase {
         let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
         let photo = app.cells["photo"].firstMatch
         let deadline = Date.now.addingTimeInterval(90)
+        var hasAsked = false
         while !photo.exists, Date.now < deadline {
-            if prompt.exists {
-                prompt.buttons["Allow Full Access"].tap()
-            } else if access.exists {
+            if !hasAsked, access.exists {
+                // Only once: a tap on the app while the prompt is up makes XCTest refuse the access.
+                hasAsked = true
                 access.tap()
+                XCTAssertTrue(prompt.waitForExistence(timeout: 60))
             }
+            if prompt.exists { prompt.buttons["Allow Full Access"].tap() }
             try await Task.sleep(for: .milliseconds(500))
         }
     }
@@ -46,11 +49,8 @@ final class PiypUITests: XCTestCase {
 
     func testShowsPlaces() async throws {
         app.tabBars.buttons["Lieux"].tap()
-        let photo = app.descendants(matching: .any)["map-photo"].firstMatch
-        if !photo.waitForExistence(timeout: 60) {
-            print(app.debugDescription)
-            XCTFail("No photo on the map")
-        }
+        let photo = app.buttons["map-photo"].firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 60))
         // Leaves the thumbnails time to appear on the map.
         try await Task.sleep(for: .seconds(8))
         capture("4-lieux")
@@ -66,11 +66,10 @@ final class PiypUITests: XCTestCase {
 
         // The photos first, then the folder of Piyp, which is not created among them.
         XCTAssertTrue(app.navigationBars["Choisir un dossier"].waitForExistence(timeout: 30))
-        dismissPasswordPrompt()
         capture("8-dossiers")
         let folder = app.cells.buttons["Private"]
         XCTAssertTrue(folder.waitForExistence(timeout: 15))
-        if !folder.isHittable { print(app.debugDescription) }
+        dismissPasswordPrompt()
         folder.tap()
         XCTAssertTrue(app.navigationBars["Private"].waitForExistence(timeout: 15))
         capture("8-photos-en-ligne")
@@ -118,20 +117,11 @@ final class PiypUITests: XCTestCase {
         app.buttons["Continuer"].tap()
     }
 
-    /// iOS may offer to save the password, on top of the app.
+    /// iOS offers to save the password, on top of the app, some time after the connection.
     private func dismissPasswordPrompt() {
-        let refusal = NSPredicate(format: "label IN %@", ["Not Now", "Plus tard", "Pas maintenant"])
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let deadline = Date.now.addingTimeInterval(15)
-        while Date.now < deadline {
-            for owner in [app, springboard] {
-                let button = owner.buttons.matching(refusal).firstMatch
-                if button.exists {
-                    button.tap()
-                    return
-                }
-            }
-        }
+        let refusal = app.buttons["Not Now"]
+        if refusal.waitForExistence(timeout: 45) { refusal.tap() }
+        XCTAssertTrue(refusal.waitForNonExistence(timeout: 15))
     }
 
     private func text(containing part: String) -> XCUIElement {

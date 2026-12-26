@@ -41,7 +41,7 @@ jobs:
     name: App
     # GitHub is often short of Apple silicon Macs, and then cancels the jobs that wait for one.
     runs-on: macos-26-intel
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - name: Choose a simulator
@@ -84,7 +84,7 @@ jobs:
             --retry-connrefused --retry-delay 1 --output /dev/null https://localhost:8443/
       - name: Test
         id: test
-        timeout-minutes: 25
+        timeout-minutes: 35
         env:
           TEST_RUNNER_PIYP_WEBDAV_URL: https://localhost:8443/
         run: |
