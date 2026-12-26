@@ -26,7 +26,8 @@ public struct WebDAVClient: Sendable {
     private static let properties = Data(
         """
         <?xml version="1.0" encoding="utf-8"?>
-        <D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/><D:getcontentlength/></D:prop></D:propfind>
+        <D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/><D:getcontentlength/>\
+        <D:getlastmodified/></D:prop></D:propfind>
         """.utf8)
 
     public let account: WebDAVAccount
@@ -37,14 +38,6 @@ public struct WebDAVClient: Sendable {
         self.account = account
         self.transport = transport
         authorization = "Basic " + Data("\(account.username):\(password)".utf8).base64EncodedString()
-    }
-
-    /// Folders directly inside `folder`, sorted by name.
-    public func subfolders(of folder: URL) async throws -> [WebDAVEntry] {
-        guard let entries = try await children(of: folder) else { throw RemoteStoreError.server(status: 404) }
-        return entries
-            .filter(\.isFolder)
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     /// Nil when the folder does not exist.
@@ -65,6 +58,14 @@ public struct WebDAVClient: Sendable {
         guard let range, response.statusCode != 206 else { return data }
         guard range.upperBound <= data.count else { throw URLError(.cannotDecodeContentData) }
         return data.subdata(in: Int(range.lowerBound)..<Int(range.upperBound))
+    }
+
+    func supportsPartialReads(of url: URL) async throws -> Bool {
+        var request = request("GET", url)
+        request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
+        let response = try await transport.headers(for: request)
+        try Self.check(response)
+        return response.statusCode == 206
     }
 
     func download(_ url: URL, to destination: URL) async throws {
@@ -153,22 +154,25 @@ public struct WebDAVClient: Sendable {
 /// Backs up to any standard WebDAV server: kDrive, Nextcloud, a NAS.
 public actor WebDAVStore: RemoteStore {
     public nonisolated let destinationID: String
+    public nonisolated let backupFolder: [String]
     private let client: WebDAVClient
-    private let root: URL
     private let backoff: Backoff
     private var knownFolders: Set<URL> = []
+    private var hasPartialReads: Bool?
 
-    /// - Parameter parent: existing folder in which Piyp creates its own.
-    public init(client: WebDAVClient, parent: URL, backoff: Backoff = .exponential) {
+    /// - Parameter parent: existing folder in which Piyp creates its own, from the top of the server.
+    public init(client: WebDAVClient, parent: [String], backoff: Backoff = .exponential) {
         self.client = client
         self.backoff = backoff
-        root = parent.appending(path: "Piyp", directoryHint: .isDirectory)
+        backupFolder = parent + ["Piyp"]
+        let root = Self.url(of: backupFolder, from: client.account.serverURL, isFolder: true)
         destinationID = "webdav:\(client.account.username)@\(root.absoluteString)"
     }
 
     public func prepare() async throws {
-        try await client.createFolder(root)
-        knownFolders.insert(root)
+        let url = url(of: .backup([]), isFolder: true)
+        try await client.createFolder(url)
+        knownFolders.insert(url)
     }
 
     /// WebDAV has no way to resume, so an interrupted file starts again. The whole sequence is
@@ -180,25 +184,40 @@ public actor WebDAVStore: RemoteStore {
         return try await retrying { try await self.attemptUpload(file, progress: progress) }
     }
 
-    public func files(in folder: [String]) async throws -> [RemoteFile] {
-        let url = url(for: folder, isFolder: true)
-        let entries = try await retrying { try await self.client.children(of: url) }
-        return (entries ?? []).filter { !$0.isFolder }.map { RemoteFile(name: $0.name, size: $0.size) }
+    public func contents(of folder: RemotePath) async throws -> [RemoteEntry] {
+        let url = url(of: folder, isFolder: true)
+        let entries = try await retrying { try await self.client.children(of: url) } ?? []
+        return entries.map {
+            RemoteEntry(name: $0.url.lastPathComponent, isFolder: $0.isFolder, size: $0.size, modified: $0.modified)
+        }
     }
 
-    public func read(_ path: [String], range: Range<Int64>?) async throws -> Data {
-        let url = url(for: path, isFolder: false)
+    public func read(_ path: RemotePath, range: Range<Int64>?) async throws -> Data {
+        let url = url(of: path, isFolder: false)
         return try await retrying { try await self.client.read(url, range: range) }
     }
 
-    public func download(_ path: [String], to destination: URL) async throws {
-        let url = url(for: path, isFolder: false)
+    public func supportsPartialReads(of path: RemotePath) async throws -> Bool {
+        if let hasPartialReads { return hasPartialReads }
+        let url = url(of: path, isFolder: false)
+        let isSupported = try await retrying { try await self.client.supportsPartialReads(of: url) }
+        hasPartialReads = isSupported
+        return isSupported
+    }
+
+    public func download(_ path: RemotePath, to destination: URL) async throws {
+        let url = url(of: path, isFolder: false)
         try await retrying { try await self.client.download(url, to: destination) }
     }
 
-    private func url(for path: [String], isFolder: Bool) -> URL {
-        path.enumerated().reduce(root) { url, component in
-            let isLast = component.offset == path.count - 1
+    private func url(of path: RemotePath, isFolder: Bool) -> URL {
+        let components = path.base == .backup ? backupFolder + path.components : path.components
+        return Self.url(of: components, from: client.account.serverURL, isFolder: isFolder)
+    }
+
+    private static func url(of components: [String], from server: URL, isFolder: Bool) -> URL {
+        components.enumerated().reduce(server) { url, component in
+            let isLast = component.offset == components.count - 1
             return url.appending(
                 path: component.element, directoryHint: isLast && !isFolder ? .notDirectory : .isDirectory)
         }
@@ -239,7 +258,7 @@ public actor WebDAVStore: RemoteStore {
 
     /// Creates the missing folders on the way.
     private func folder(_ path: [String]) async throws -> URL {
-        var url = root
+        var url = url(of: .backup([]), isFolder: true)
         if !knownFolders.contains(url) { try await prepare() }
         for component in path {
             url = url.appending(path: component, directoryHint: .isDirectory)

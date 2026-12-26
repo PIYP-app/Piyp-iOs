@@ -13,7 +13,7 @@ import Testing
             client: WebDAVClient(
                 account: WebDAVAccount(serverURL: url, username: "alex@example.com"),
                 password: "secret", transport: server),
-            parent: url.appending(path: "Private/"), backoff: Backoff(maximumAttempts: 3) { _ in })
+            parent: ["Private"], backoff: Backoff(maximumAttempts: 3) { _ in })
     }
 
     private func makeCatalog(in directory: URL = .temporaryDirectory.appending(path: UUID().uuidString)) throws
@@ -30,7 +30,7 @@ import Testing
             photo: RemotePhoto(
                 id: "photo-\(n)", date: Date(timeIntervalSinceReferenceDate: Double(n)), kind: .photo,
                 width: width, height: 10, duration: 0, latitude: nil, longitude: nil,
-                files: [.init(role: .original, path: ["2026", "12", "\(n).heic"], size: 1)]),
+                files: [.init(role: .original, path: .backup(["2026", "12", "\(n).heic"]), size: 1)]),
             thumbnail: hasThumbnail ? thumbnail(n) : nil)
     }
 

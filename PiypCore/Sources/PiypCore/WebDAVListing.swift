@@ -1,14 +1,12 @@
 import Foundation
 
 /// One entry of a PROPFIND response.
-public struct WebDAVEntry: Sendable, Hashable, Identifiable {
-    public let url: URL
-    public let isFolder: Bool
+struct WebDAVEntry: Sendable {
+    let url: URL
+    let isFolder: Bool
     /// Nil for folders, and for servers that do not report it.
-    public let size: Int64?
-
-    public var id: URL { url }
-    public var name: String { url.lastPathComponent }
+    let size: Int64?
+    let modified: Date?
 }
 
 /// Reads a `207 Multi-Status` body. Servers choose their own namespace prefixes, so elements are
@@ -16,11 +14,21 @@ public struct WebDAVEntry: Sendable, Hashable, Identifiable {
 final class WebDAVListingParser: NSObject, XMLParserDelegate {
     private static let namespace = "DAV:"
 
+    /// For example `Sat, 26 Dec 2026 06:43:28 GMT`.
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        return formatter
+    }()
+
     private let baseURL: URL
     private var entries: [WebDAVEntry] = []
     private var text = ""
     private var href: String?
     private var size: Int64?
+    private var modified: Date?
     private var isFolder = false
 
     private init(baseURL: URL) {
@@ -44,7 +52,7 @@ final class WebDAVListingParser: NSObject, XMLParserDelegate {
         text = ""
         guard namespaceURI == Self.namespace else { return }
         switch name {
-        case "response": (href, size, isFolder) = (nil, nil, false)
+        case "response": (href, size, modified, isFolder) = (nil, nil, nil, false)
         case "collection": isFolder = true
         default: break
         }
@@ -62,9 +70,10 @@ final class WebDAVListingParser: NSObject, XMLParserDelegate {
         switch name {
         case "href" where href == nil: href = value
         case "getcontentlength": size = Int64(value)
+        case "getlastmodified": modified = Self.dateFormatter.date(from: value)
         case "response":
             if let href, let url = URL(string: href, relativeTo: baseURL)?.absoluteURL {
-                entries.append(WebDAVEntry(url: url, isFolder: isFolder, size: isFolder ? nil : size))
+                entries.append(WebDAVEntry(url: url, isFolder: isFolder, size: isFolder ? nil : size, modified: modified))
             }
         default: break
         }

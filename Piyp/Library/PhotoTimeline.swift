@@ -71,7 +71,8 @@ struct PhotoTimeline: @unchecked Sendable {
         let height: Int
 
         init?(date: Date?, width: Int, height: Int) {
-            guard let date else { return nil }
+            // The dimensions are unknown until the photo has been read once.
+            guard let date, width > 0 else { return nil }
             milliseconds = Int((date.timeIntervalSince1970 * 1000).rounded())
             self.width = width
             self.height = height

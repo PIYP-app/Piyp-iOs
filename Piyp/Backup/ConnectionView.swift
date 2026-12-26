@@ -3,29 +3,16 @@ import SwiftUI
 
 /// Asks for the account, then lets the person pick a folder on the server.
 struct ConnectionView: View {
-    private struct Connection: Hashable {
+    private struct Connection {
         let account: WebDAVAccount
         let password: String
 
-        var client: WebDAVClient {
+        func store(parent: [String]) -> WebDAVStore {
             // The person is waiting in front of the screen, so any network will do.
-            WebDAVClient(account: account, password: password, transport: URLSessionTransport(allowsCellular: true))
+            let transport = URLSessionTransport(allowsCellular: true)
+            return WebDAVStore(
+                client: WebDAVClient(account: account, password: password, transport: transport), parent: parent)
         }
-
-        static func == (left: Connection, right: Connection) -> Bool {
-            left.account == right.account && left.password == right.password
-        }
-
-        func hash(into hasher: inout Hasher) {
-            hasher.combine(account.serverURL)
-            hasher.combine(account.username)
-        }
-    }
-
-    private struct Folder: Hashable {
-        let connection: Connection
-        let url: URL
-        let name: String
     }
 
     @Environment(\.dismiss) private var dismiss
@@ -37,7 +24,8 @@ struct ConnectionView: View {
     @State private var password = ""
     @State private var message: String?
     @State private var isBusy = false
-    @State private var path: [Folder] = []
+    @State private var connection: Connection?
+    @State private var path: [[String]] = []
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -79,12 +67,18 @@ struct ConnectionView: View {
                     }
                 }
             }
-            .navigationDestination(for: Folder.self) { folder in
-                FolderPicker(
-                    title: folder.name,
-                    load: { try await folder.connection.client.subfolders(of: folder.url) },
-                    open: { path.append(Folder(connection: folder.connection, url: $0.url, name: $0.name)) },
-                    choose: { try await choose(folder) })
+            .navigationDestination(for: [String].self) { folder in
+                if let connection {
+                    FolderPicker(
+                        folder: folder, store: connection.store(parent: []),
+                        explanation: """
+                            Piyp crée un dossier « Piyp » à l'endroit choisi et range les photos par année \
+                            et par mois.
+                            """
+                    ) {
+                        try await choose(folder, for: connection)
+                    }
+                }
             }
         }
     }
@@ -98,86 +92,21 @@ struct ConnectionView: View {
         defer { isBusy = false }
         let connection = Connection(account: account, password: password)
         do {
-            _ = try await connection.client.subfolders(of: account.serverURL)
+            _ = try await connection.store(parent: []).contents(of: .server([]))
             message = nil
-            path = [Folder(connection: connection, url: account.serverURL, name: "Choisir un dossier")]
+            self.connection = connection
+            path = [[]]
         } catch {
             message = error.localizedDescription
         }
     }
 
-    private func choose(_ folder: Folder) async throws {
+    private func choose(_ folder: [String], for connection: Connection) async throws {
         // Creates the "Piyp" folder now, so that a read-only folder is refused here and not at night.
-        try await WebDAVStore(client: folder.connection.client, parent: folder.url).prepare()
-        try settings.connect(
-            folder.connection.account, password: folder.connection.password, parentFolder: folder.url)
+        try await connection.store(parent: folder).prepare()
+        try settings.connect(connection.account, password: connection.password, parentFolder: folder)
         await engine.loadHistory()
         Task { await remote.refresh() }
         dismiss()
-    }
-}
-
-private struct FolderPicker: View {
-    let title: String
-    let load: () async throws -> [WebDAVEntry]
-    let open: (WebDAVEntry) -> Void
-    let choose: () async throws -> Void
-
-    @State private var folders: [WebDAVEntry]?
-    @State private var message: String?
-    @State private var isBusy = false
-
-    var body: some View {
-        List {
-            if let message {
-                Label(message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-            }
-            if let folders {
-                Section {
-                    ForEach(folders) { folder in
-                        Button { open(folder) } label: {
-                            HStack {
-                                Label(folder.name, systemImage: "folder")
-                                Spacer()
-                                Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary)
-                            }
-                        }
-                        .foregroundStyle(.primary)
-                    }
-                } footer: {
-                    Text("Piyp crée un dossier « Piyp » à l'endroit choisi et range les photos par année et par mois.")
-                }
-            } else if message == nil {
-                ProgressView().frame(maxWidth: .infinity)
-            }
-        }
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                if isBusy {
-                    ProgressView()
-                } else {
-                    Button("Choisir") { Task { await confirm() } }
-                }
-            }
-        }
-        .task {
-            do {
-                folders = try await load()
-            } catch {
-                message = error.localizedDescription
-            }
-        }
-    }
-
-    private func confirm() async {
-        isBusy = true
-        defer { isBusy = false }
-        do {
-            try await choose()
-        } catch {
-            message = error.localizedDescription
-        }
     }
 }

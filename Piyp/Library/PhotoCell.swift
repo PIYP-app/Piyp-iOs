@@ -107,7 +107,8 @@ final class PhotoCell: UICollectionViewCell {
         cancelRequest()
         self.item = item
         durationLabel.isHidden = !item.isVideo
-        durationLabel.text = Self.durationFormatter.string(from: item.duration)
+        // Unknown until the video has been read once.
+        durationLabel.text = item.duration > 0 ? Self.durationFormatter.string(from: item.duration) : "▶\u{FE0E}"
         let kind = item.isVideo ? "Vidéo" : "Photo"
         accessibilityLabel = item.date.map { "\(kind), \($0.formatted(date: .long, time: .shortened))" } ?? kind
     }

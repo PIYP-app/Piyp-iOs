@@ -6,6 +6,7 @@
 	<array>
 		<string>app.piyp.ios.backup.nightly</string>
 		<string>app.piyp.ios.backup.manual</string>
+		<string>app.piyp.ios.thumbnails.manual</string>
 	</array>
 	<key>UIBackgroundModes</key>
 	<array>

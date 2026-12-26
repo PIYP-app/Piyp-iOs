@@ -13,7 +13,7 @@ private func makeClient(_ transport: any HTTPTransport, password: String = "secr
 }
 
 private func makeStore(_ transport: any HTTPTransport) -> WebDAVStore {
-    WebDAVStore(client: makeClient(transport), parent: server.appending(path: "Private/"), backoff: backoff)
+    WebDAVStore(client: makeClient(transport), parent: ["Private"], backoff: backoff)
 }
 
 private func makeFile(_ content: String = "a photo", name: String = "photo 1é.heic") throws -> BackupFile {
@@ -84,18 +84,32 @@ private func makeFile(_ content: String = "a photo", name: String = "photo 1é.h
     }
 
     @Test func prepareFailsWhereTheAccountCannotWrite() async {
-        let store = WebDAVStore(client: makeClient(FakeWebDAVServer()), parent: server, backoff: backoff)
+        let store = WebDAVStore(client: makeClient(FakeWebDAVServer()), parent: [], backoff: backoff)
         await #expect(throws: RemoteStoreError.accessDenied) { try await store.prepare() }
     }
 
-    @Test func listsSubfoldersWithoutTheFolderItself() async throws {
-        let folders = try await makeClient(FakeWebDAVServer()).subfolders(of: server)
-        #expect(folders.map(\.name) == ["Private"])
+    @Test func listsAFolderWithoutTheFolderItself() async throws {
+        let server = FakeWebDAVServer()
+        await server.place(Data("abc".utf8), at: "/Private/é 1.jpg")
+        let store = makeStore(server)
+        #expect(try await store.contents(of: .server([])).map(\.name) == ["Private"])
+        #expect(
+            try await store.contents(of: .server(["Private"]))
+                == [RemoteEntry(name: "é 1.jpg", isFolder: false, size: 3, modified: Date(timeIntervalSince1970: 1_798_267_408))])
+    }
+
+    @Test func detectsPartialReads() async throws {
+        let server = FakeWebDAVServer()
+        await server.place(Data("abc".utf8), at: "/Private/a.mov")
+        #expect(try await makeStore(server).supportsPartialReads(of: .server(["Private", "a.mov"])))
+        await server.disableRanges()
+        #expect(try await makeStore(server).supportsPartialReads(of: .server(["Private", "a.mov"])) == false)
     }
 
     @Test func reportsAWrongPassword() async {
         await #expect(throws: RemoteStoreError.notSignedIn) {
-            try await makeClient(FakeWebDAVServer(), password: "wrong").subfolders(of: server)
+            try await WebDAVStore(client: makeClient(FakeWebDAVServer(), password: "wrong"), parent: [], backoff: backoff)
+                .contents(of: .server([]))
         }
     }
 }
@@ -108,17 +122,20 @@ struct LiveWebDAVTests {
         let client = WebDAVClient(
             account: WebDAVAccount(serverURL: url, username: "piyp"), password: "secret",
             transport: URLSessionTransport(allowsCellular: true))
-        let store = WebDAVStore(client: client, parent: url, backoff: backoff)
+        let store = WebDAVStore(client: client, parent: [], backoff: backoff)
         // Larger than one network buffer, and different on each run.
         let content = String(repeating: UUID().uuidString, count: 100_000)
         let file = try makeFile(content, name: "photo 1é \(UUID().uuidString).heic")
 
         #expect(try await store.upload(file) { _ in } == .uploaded)
         #expect(try await store.upload(file) { _ in } == .alreadyPresent)
-        #expect(try await client.subfolders(of: url).map(\.name).contains("Piyp"))
+        #expect(try await store.contents(of: .server([])).contains { $0.name == "Piyp" && $0.isFolder })
 
-        #expect(try await store.files(in: file.folder).contains(RemoteFile(name: file.name, size: file.size)))
-        let path = file.folder + [file.name]
+        let entry = try #require(try await store.contents(of: .backup(file.folder)).first { $0.name == file.name })
+        #expect(entry.size == file.size)
+        #expect(abs(try #require(entry.modified).timeIntervalSinceNow) < 60)
+        let path = RemotePath.backup(file.folder + [file.name])
+        #expect(try await store.supportsPartialReads(of: path))
         #expect(try await store.read(path, range: 36..<72) == Data(content.utf8.prefix(36)))
         let copy = URL.temporaryDirectory.appending(path: UUID().uuidString)
         try await store.download(path, to: copy)

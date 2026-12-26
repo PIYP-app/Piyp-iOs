@@ -18,9 +18,13 @@ final class PhotoPageController: UIViewController, UIScrollViewDelegate {
     private var requests: [PHImageRequestID] = []
     private var loading: Task<Void, Never>?
     private var layoutSize = CGSize.zero
+    /// Dimensions of the photo. Unknown for one that has never been read.
+    private var pixelSize: CGSize
+    private var video: RemoteVideo?
 
     init(item: PhotoItem, remote: RemoteLibrary, onTap: @escaping () -> Void) {
         self.item = item
+        pixelSize = item.pixelSize
         self.remote = remote
         self.onTap = onTap
         super.init(nibName: nil, bundle: nil)
@@ -86,9 +90,8 @@ final class PhotoPageController: UIViewController, UIScrollViewDelegate {
         guard layoutSize != view.bounds.size else { return }
         layoutSize = view.bounds.size
         scrollView.zoomScale = 1
-        let size = item.pixelSize
-        let ratio = min(layoutSize.width / max(size.width, 1), layoutSize.height / max(size.height, 1))
-        content.frame.size = CGSize(width: size.width * ratio, height: size.height * ratio)
+        let ratio = min(layoutSize.width / max(pixelSize.width, 1), layoutSize.height / max(pixelSize.height, 1))
+        content.frame.size = CGSize(width: max(pixelSize.width, 1) * ratio, height: max(pixelSize.height, 1) * ratio)
         scrollView.contentSize = content.frame.size
         center()
     }
@@ -112,17 +115,32 @@ final class PhotoPageController: UIViewController, UIScrollViewDelegate {
 
     /// The thumbnail at once, then the original.
     private func loadImage(of photo: RemotePhoto) async {
-        imageView.image = await remote.thumbnail(for: photo)
-        guard photo.kind != .video else { return }
         spinner.startAnimating()
+        // A photo that was never read is about to be downloaded anyway.
+        show(await remote.thumbnail(for: photo, reads: photo.kind == .video))
+        guard photo.kind != .video else {
+            spinner.stopAnimating()
+            return
+        }
         defer { spinner.stopAnimating() }
         do {
             let url = try await remote.original(of: photo)
             let image = await Self.decode(url, maximumPixelSide: maximumPixelSide)
-            if let image, !Task.isCancelled { imageView.image = image }
+            if !Task.isCancelled { show(image) }
         } catch {
             // The thumbnail stays on screen.
             if !Task.isCancelled { showFailure(error) }
+        }
+    }
+
+    private func show(_ image: UIImage?) {
+        guard let image else { return }
+        imageView.image = image
+        if item.pixelSize.width == 0, pixelSize != image.size {
+            pixelSize = image.size
+            // Lays the photo out again with its real proportions.
+            layoutSize = .zero
+            view.setNeedsLayout()
         }
     }
 
@@ -227,11 +245,13 @@ final class PhotoPageController: UIViewController, UIScrollViewDelegate {
             guard !spinner.isAnimating else { return }
             spinner.startAnimating()
             loading = Task { [weak self, remote] in
-                let result = await Result(catching: { try await remote.original(of: photo) })
+                let result = await Result(catching: { try await remote.video(for: photo) })
                 guard let self, !Task.isCancelled else { return }
                 spinner.stopAnimating()
                 switch result {
-                case .success(let url): present(AVPlayerItem(url: url))
+                case .success(let (asset, video)):
+                    self.video = video
+                    present(AVPlayerItem(asset: asset))
                 case .failure(let error): showFailure(error)
                 }
             }

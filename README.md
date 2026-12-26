@@ -42,7 +42,8 @@ Le WebDAV n'est pas disponible avec
 - WebDAV ne sait pas reprendre un envoi : une vidéo interrompue repart de zéro.
 - Une photo supprimée de l'iPhone reste sur le serveur, donc dans Piyp. L'effacer du serveur se fait
   pour l'instant depuis kDrive.
-- Piyp n'affiche que ce qu'il a envoyé lui-même, pas les photos déposées sur le serveur autrement.
+- Une photo de l'iPhone déjà présente à l'identique dans un dossier ajouté n'est pas renvoyée. Son
+  seul exemplaire distant est alors dans ce dossier : ne le vide pas.
 
 ## Comment les miniatures se chargent
 
@@ -56,12 +57,21 @@ Ces fichiers ne changent plus ensuite. À l'ouverture, l'app liste le dossier et
 qu'elle ne connaît pas. Au défilement, elle lit 32 miniatures par requête (`Range`), puis les garde en
 cache. Si le serveur ignore `Range`, elle lit le paquet entier.
 
+### Photos déjà sur le serveur
+
+Dans l'onglet *Sauvegarde*, on peut ajouter des dossiers remplis par une autre app. Leurs photos
+s'affichent tout de suite, classées par la date de leur nom ou de leur modification. La première fois
+qu'une photo passe à l'écran, l'app la télécharge, lit sa vraie date et son lieu, et crée sa
+miniature. Celle-ci rejoint `_index`, donc ce téléchargement n'a lieu qu'une fois. L'app peut aussi le
+faire d'avance, à la demande ou pendant la charge. Les vidéos sont lues par morceaux.
+
 ## Code
 
 | Dossier | Rôle |
 | --- | --- |
 | `PiypCore` | Paquet Swift sans interface : WebDAV, index et miniatures, nommage, historique. `swift test --package-path PiypCore` |
 | `Piyp/Library`, `Piyp/Viewer`, `Piyp/Places` | Photothèque, visionneuse, carte |
+| `Piyp/Remote` | Photos du serveur : miniatures, originaux, vidéos en streaming |
 | `Piyp/Backup` | Export des originaux, moteur de sauvegarde, tâches de fond, connexion |
 
 Pour ajouter un autre stockage, il suffit d'implémenter `RemoteStore`.

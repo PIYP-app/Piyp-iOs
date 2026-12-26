@@ -12,18 +12,17 @@ public struct RemotePhoto: Codable, Sendable, Identifiable, Equatable {
         }
 
         public let role: Role
-        /// Relative to the backup folder.
-        public let path: [String]
+        public let path: RemotePath
         public let size: Int64
 
-        public init(role: Role, path: [String], size: Int64) {
+        public init(role: Role, path: RemotePath, size: Int64) {
             self.role = role
             self.path = path
             self.size = size
         }
     }
 
-    /// Identifier the photo had on the iPhone that saved it.
+    /// Identifier the photo had on the iPhone that saved it, or its path if Piyp did not send it.
     public let id: String
     /// Nil when the photo has no date.
     public let date: Date?
@@ -49,6 +48,9 @@ public struct RemotePhoto: Codable, Sendable, Identifiable, Equatable {
         self.longitude = longitude
         self.files = files
     }
+
+    /// True for a photo that was already on the server, see `ExistingPhotos`.
+    public var isExisting: Bool { id.hasPrefix(ExistingPhotos.identifierPrefix) }
 
     /// The file to show: the edited version if there is one.
     public var displayFile: File? {

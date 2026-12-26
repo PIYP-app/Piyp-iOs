@@ -37,6 +37,17 @@ actor FakeWebDAVServer: HTTPTransport {
         return (url, response)
     }
 
+    /// Puts a file on the server without going through Piyp.
+    func place(_ data: Data, at path: String) {
+        files[path] = data
+        var folder = (path as NSString).deletingLastPathComponent
+        while folders.insert(folder).inserted { folder = (folder as NSString).deletingLastPathComponent }
+    }
+
+    func headers(for request: URLRequest) async throws -> HTTPURLResponse {
+        try await send(request, body: nil).1
+    }
+
     func count(_ method: String) -> Int {
         requests.filter { $0.hasPrefix(method + " ") }.count
     }
@@ -110,7 +121,7 @@ actor FakeWebDAVServer: HTTPTransport {
             let isFolder = folders.contains(path)
             let properties = isFolder
                 ? "<x:resourcetype><x:collection/></x:resourcetype>"
-                : "<x:resourcetype/><x:getcontentlength>\(files[path]!.count)</x:getcontentlength>"
+                : "<x:resourcetype/><x:getcontentlength>\(files[path]!.count)</x:getcontentlength><x:getlastmodified>Sat, 26 Dec 2026 06:43:28 GMT</x:getlastmodified>"
             return """
                 <x:response><x:href>\(href)\(isFolder && path != "/" ? "/" : "")</x:href>
                 <x:propstat><x:prop>\(properties)</x:prop><x:status>HTTP/1.1 200 OK</x:status></x:propstat>

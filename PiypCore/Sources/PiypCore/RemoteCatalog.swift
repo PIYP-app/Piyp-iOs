@@ -12,7 +12,7 @@ import Foundation
 /// read. Thumbnails are then read in runs of 32, which is about one request per screen.
 public actor RemoteCatalog {
     /// A photo that has just been saved, with its thumbnail if one could be made.
-    public struct NewPhoto: Sendable {
+    public struct NewPhoto: Codable, Sendable {
         public let photo: RemotePhoto
         public let thumbnail: Data?
 
@@ -57,7 +57,7 @@ public actor RemoteCatalog {
     /// Photos per segment. Backups should publish that many at a time.
     public static let segmentSize = 128
     static let blockSize = 32
-    private static let folder = ["_index"]
+    private static let folder = RemotePath.backup(["_index"])
     private static let parallelDownloads = 6
 
     private let store: any RemoteStore
@@ -110,7 +110,7 @@ public actor RemoteCatalog {
         let url = URL.temporaryDirectory.appending(path: "\(UUID().uuidString)-\(name)")
         try data.write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
-        let file = BackupFile(localURL: url, name: name, folder: folder, mimeType: type, size: Int64(data.count))
+        let file = BackupFile(localURL: url, name: name, folder: folder.components, mimeType: type, size: Int64(data.count))
         _ = try await store.upload(file) { _ in }
     }
 
@@ -136,7 +136,7 @@ public actor RemoteCatalog {
     public func sync() async throws -> [RemotePhoto] {
         _ = cachedPhotos()
         let remote = Set(
-            try await store.files(in: Self.folder).map(\.name)
+            try await store.contents(of: Self.folder).map(\.name)
                 .filter { $0.hasSuffix(".json") }
                 .map { String($0.dropLast(".json".count)) })
         for id in segments.keys where !remote.contains(id) {
@@ -148,7 +148,7 @@ public actor RemoteCatalog {
         try await withThrowingTaskGroup(of: (String, Data).self) { group in
             func startNext() {
                 guard let id = missing.next() else { return }
-                group.addTask { [store] in (id, try await store.read(Self.folder + ["\(id).json"], range: nil)) }
+                group.addTask { [store] in (id, try await store.read(Self.folder.appending("\(id).json"), range: nil)) }
             }
             for _ in 0..<Self.parallelDownloads { startNext() }
             while let (id, data) = try await group.next() {
@@ -162,6 +162,9 @@ public actor RemoteCatalog {
         }
         return photos()
     }
+
+    /// Whether the photo is listed, with or without a thumbnail.
+    public func contains(_ id: String) -> Bool { locations[id] != nil }
 
     /// The encoded thumbnail, from the disk if it was already read. Nil when the photo has none.
     public func thumbnail(for id: String) async throws -> Data? {
@@ -181,7 +184,7 @@ public actor RemoteCatalog {
         let file = thumbnailDirectory.appending(path: block.fileName)
         let task = Task { [store] in
             if let data = try? Data(contentsOf: file), data.count == range.count { return data }
-            let data = try await store.read(Self.folder + ["\(block.segment).thumbs"], range: range)
+            let data = try await store.read(Self.folder.appending("\(block.segment).thumbs"), range: range)
             guard data.count == range.count else { throw URLError(.cannotDecodeContentData) }
             try? data.write(to: file, options: .atomic)
             return data

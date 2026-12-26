@@ -6,6 +6,7 @@ struct BackupView: View {
     @Environment(BackupEngine.self) private var engine
     @Environment(RemoteLibrary.self) private var remote
     @State private var isConnecting = false
+    @State private var isAddingFolder = false
     @State private var isConfirmingDisconnection = false
 
     var body: some View {
@@ -15,6 +16,7 @@ struct BackupView: View {
                 if settings.isConfigured {
                     statusSection
                     failuresSection
+                    existingPhotosSection
                     Section("Options") {
                         Toggle("Inclure les vidéos", isOn: $settings.includesVideos)
                         Toggle("Utiliser les données cellulaires", isOn: $settings.allowsCellular)
@@ -29,6 +31,7 @@ struct BackupView: View {
             .navigationTitle("Sauvegarde")
         }
         .sheet(isPresented: $isConnecting) { ConnectionView() }
+        .sheet(isPresented: $isAddingFolder) { SourceFolderView() }
     }
 
     private var introduction: some View {
@@ -77,7 +80,7 @@ struct BackupView: View {
             if engine.isRunning {
                 Button("Arrêter", role: .cancel) { engine.stop() }
             } else {
-                Button("Sauvegarder maintenant") { BackupScheduler.startManualBackup(engine: engine) }
+                Button("Sauvegarder maintenant") { BackupScheduler.startBackup(engine) }
             }
         } footer: {
             Text("Piyp copie tes originaux. Il ne supprime jamais rien, ni sur l'iPhone ni sur le serveur.")
@@ -104,13 +107,44 @@ struct BackupView: View {
         }
     }
 
+    private var existingPhotosSection: some View {
+        Section {
+            ForEach(settings.sourceFolders, id: \.self) { folder in
+                Label(folder.isEmpty ? "Tout le stockage" : folder.joined(separator: "/"), systemImage: "folder")
+            }
+            .onDelete { offsets in
+                settings.sourceFolders.remove(atOffsets: offsets)
+                Task { await remote.refresh(rescans: true) }
+            }
+            Button("Ajouter un dossier") { isAddingFolder = true }
+
+            if remote.isRunning {
+                ProgressView(value: remote.progress) {
+                    Text("Miniatures : \(remote.completedCount) sur \(remote.pendingCount)").monospacedDigit()
+                }
+                Button("Arrêter", role: .cancel) { remote.stop() }
+            } else if remote.unreadCount > 0 {
+                Button("Préparer \(remote.unreadCount.formatted()) miniatures") {
+                    BackupScheduler.startThumbnails(remote)
+                }
+            }
+        } header: {
+            Text("Photos déjà sur le stockage")
+        } footer: {
+            Text(
+                """
+                Une photo que Piyp n'a pas envoyée est téléchargée une fois pour créer sa miniature : \
+                quand tu la fais défiler, ou d'avance avec ce bouton et pendant la charge.
+                """)
+        }
+    }
+
     private var destinationSection: some View {
         Section("Stockage") {
             LabeledContent("Compte", value: settings.account?.username ?? "")
             LabeledContent("Serveur", value: settings.account?.serverURL.host() ?? "")
             if let folder = settings.parentFolder {
-                LabeledContent(
-                    "Dossier", value: folder.appending(path: "Piyp").path(percentEncoded: false))
+                LabeledContent("Dossier", value: (folder + ["Piyp"]).joined(separator: "/"))
             }
             if remote.isSyncing {
                 LabeledContent("Photos sur le serveur") { ProgressView() }

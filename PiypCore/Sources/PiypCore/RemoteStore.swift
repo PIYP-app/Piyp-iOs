@@ -19,13 +19,40 @@ public struct BackupFile: Sendable {
     }
 }
 
-public struct RemoteFile: Sendable, Equatable {
-    public let name: String
-    public let size: Int64?
+/// Where a file or a folder is on the server.
+public struct RemotePath: Codable, Sendable, Hashable {
+    public enum Base: String, Codable, Sendable {
+        /// The folder that Piyp created. Its content survives a move of that folder.
+        case backup
+        /// The top of the server, for photos that Piyp did not send.
+        case server
+    }
 
-    public init(name: String, size: Int64?) {
+    public let base: Base
+    public let components: [String]
+
+    public static func backup(_ components: [String]) -> RemotePath { RemotePath(base: .backup, components: components) }
+    public static func server(_ components: [String]) -> RemotePath { RemotePath(base: .server, components: components) }
+
+    public func appending(_ component: String) -> RemotePath {
+        RemotePath(base: base, components: components + [component])
+    }
+
+    public var name: String { components.last ?? "" }
+}
+
+public struct RemoteEntry: Sendable, Hashable {
+    public let name: String
+    public let isFolder: Bool
+    /// Nil for folders, and when the server does not say.
+    public let size: Int64?
+    public let modified: Date?
+
+    public init(name: String, isFolder: Bool, size: Int64?, modified: Date?) {
         self.name = name
+        self.isFolder = isFolder
         self.size = size
+        self.modified = modified
     }
 }
 
@@ -34,11 +61,14 @@ public enum UploadOutcome: Sendable, Equatable {
     case alreadyPresent
 }
 
-/// Where originals are backed up. Paths are relative to the backup folder. The rest of the app only knows this protocol, so another
+/// Where originals are backed up. The rest of the app only knows this protocol, so another
 /// provider (the kDrive API for instance) can be added without touching the backup engine.
 public protocol RemoteStore: Sendable {
     /// Stable identifier of the account and location. Backup history is kept per destination.
     var destinationID: String { get }
+
+    /// The folder that Piyp created, from the top of the server.
+    var backupFolder: [String] { get }
 
     /// Creates the backup folder if needed, which proves that this account can write there.
     func prepare() async throws
@@ -48,14 +78,18 @@ public protocol RemoteStore: Sendable {
     /// - Parameter progress: receives the number of bytes sent so far.
     func upload(_ file: BackupFile, progress: @escaping @Sendable (Int64) -> Void) async throws -> UploadOutcome
 
-    /// Files directly inside a folder. Empty when the folder does not exist yet.
-    func files(in folder: [String]) async throws -> [RemoteFile]
+    /// What is directly inside a folder. Empty when the folder does not exist.
+    func contents(of folder: RemotePath) async throws -> [RemoteEntry]
 
     /// Reads a file, or only some of its bytes.
-    func read(_ path: [String], range: Range<Int64>?) async throws -> Data
+    func read(_ path: RemotePath, range: Range<Int64>?) async throws -> Data
+
+    /// False when the server always sends whole files. Reading a long video in pieces would then
+    /// download it again for each piece.
+    func supportsPartialReads(of path: RemotePath) async throws -> Bool
 
     /// Downloads a file to disk. `destination` must not exist yet.
-    func download(_ path: [String], to destination: URL) async throws
+    func download(_ path: RemotePath, to destination: URL) async throws
 }
 
 public enum RemoteStoreError: Error, Equatable {

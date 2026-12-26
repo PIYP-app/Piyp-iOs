@@ -1,4 +1,3 @@
-import ImageIO
 import Photos
 import PiypCore
 import UIKit
@@ -61,16 +60,14 @@ enum AssetExporter {
         }
     }
 
-    /// A small version for the index on the server, about 20 KB. Nil if Photos cannot make one.
+    /// A small version for the index on the server. Nil if Photos cannot make one.
     static func thumbnail(of asset: PHAsset) async -> Data? {
         let options = PHImageRequestOptions()
         options.deliveryMode = .highQualityFormat
         options.resizeMode = .exact
         options.isNetworkAccessAllowed = true
-        // Sharp on a grid of three columns.
-        let shortSide = min(asset.pixelWidth, asset.pixelHeight)
-        let scale = min(1, 400 / CGFloat(max(shortSide, 1)))
-        let size = CGSize(width: CGFloat(asset.pixelWidth) * scale, height: CGFloat(asset.pixelHeight) * scale)
+        let side = Thumbnail.longSide(width: asset.pixelWidth, height: asset.pixelHeight)
+        let size = CGSize(width: side, height: side)
         let image = await withCheckedContinuation { (continuation: CheckedContinuation<UIImage?, Never>) in
             // With this delivery mode, the handler is called exactly once.
             PHImageManager.default().requestImage(
@@ -79,17 +76,7 @@ enum AssetExporter {
                 continuation.resume(returning: image)
             }
         }
-        guard let image = image?.cgImage else { return nil }
-        return encode(image, as: .heic) ?? encode(image, as: .jpeg)
-    }
-
-    private static func encode(_ image: CGImage, as type: UTType) -> Data? {
-        let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil) else {
-            return nil
-        }
-        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.6] as CFDictionary)
-        return CGImageDestinationFinalize(destination) ? data as Data : nil
+        return image?.cgImage.flatMap(Thumbnail.encode)
     }
 
     /// The photo or video as it looks in the library, with its edits, under its original name.

@@ -133,7 +133,7 @@ final class PhotoGridViewController: UICollectionViewController, UICollectionVie
             for: assets(at: indexPaths), targetSize: thumbnailSize, contentMode: .aspectFill,
             options: thumbnailOptions)
         for case .remote(let photo) in items(at: indexPaths) {
-            Task { await remote.thumbnail(for: photo) }
+            Task { await remote.thumbnail(for: photo, reads: false) }
         }
     }
 

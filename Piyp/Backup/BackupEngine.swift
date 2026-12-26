@@ -1,4 +1,3 @@
-import Network
 import Observation
 import Photos
 import PiypCore
@@ -7,7 +6,7 @@ import PiypCore
 /// It never deletes anything, neither on the iPhone nor on the server.
 @MainActor
 @Observable
-final class BackupEngine {
+final class BackupEngine: BackgroundWork {
     struct Options: Sendable {
         var includesVideos: Bool
         var allowsCellular: Bool
@@ -59,8 +58,8 @@ final class BackupEngine {
 
     private let ledgerURL: URL
     private let options: @MainActor () -> Options
+    private let existingFiles: @MainActor () async throws -> [Int64: [RemotePath]]
     private let makeStore: @MainActor () -> (any RemoteStore)?
-    private let networkMonitor = NWPathMonitor()
     private var ledger: BackupLedger?
     private var run: Task<Void, Never>?
     /// Sent, but not listed yet in the index of the server.
@@ -69,15 +68,21 @@ final class BackupEngine {
 
     init(
         ledgerURL: URL, options: @escaping @MainActor () -> Options,
+        existingFiles: @escaping @MainActor () async throws -> [Int64: [RemotePath]] = { [:] },
         makeStore: @escaping @MainActor () -> (any RemoteStore)?
     ) {
         self.ledgerURL = ledgerURL
         self.options = options
         self.makeStore = makeStore
-        networkMonitor.start(queue: .global(qos: .utility))
+        self.existingFiles = existingFiles
+        NetworkStatus.start()
     }
 
     var isRunning: Bool { run != nil }
+
+    var isSuccessful: Bool {
+        if case .finished = status { failures.isEmpty } else { false }
+    }
 
     /// From 0 to 1, counting the files being sent.
     var progress: Double {
@@ -155,7 +160,8 @@ final class BackupEngine {
 
         unlisted = []
         do {
-            try await upload(pending, to: store, ledger: ledger, options: options)
+            let existing = pending.isEmpty ? [:] : try await existingFiles()
+            try await upload(pending, to: store, existing: existing, ledger: ledger, options: options)
         } catch {
             // Keeps the work already done. A new task, because this one may have been cancelled.
             try? await Task { try await self.listUploads(on: store, ledger: ledger) }.value
@@ -165,7 +171,7 @@ final class BackupEngine {
     }
 
     private func upload(
-        _ pending: [AssetVersion], to store: any RemoteStore, ledger: BackupLedger, options: Options
+        _ pending: [AssetVersion], to store: any RemoteStore, existing: [Int64: [RemotePath]], ledger: BackupLedger, options: Options
     ) async throws {
         var remaining = pending.makeIterator()
         var consecutiveFailures = 0
@@ -176,7 +182,7 @@ final class BackupEngine {
                 uploadFractions[asset.id] = 0
                 group.addTask {
                     do {
-                        return (asset, .success(try await self.upload(asset, to: store)))
+                        return (asset, .success(try await self.upload(asset, to: store, existing: existing)))
                     } catch {
                         return (asset, .failure(error))
                     }
@@ -223,7 +229,7 @@ final class BackupEngine {
 
     /// Returns nil when the photo was deleted since the comparison: there is nothing left to save.
     private nonisolated func upload(
-        _ version: AssetVersion, to store: any RemoteStore
+        _ version: AssetVersion, to store: any RemoteStore, existing: [Int64: [RemotePath]]
     ) async throws -> RemoteCatalog.NewPhoto? {
         guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [version.id], options: nil).firstObject else {
             return nil
@@ -231,11 +237,17 @@ final class BackupEngine {
         var files: [RemotePhoto.File] = []
         let folder = Self.exportFolder.appending(path: UUID().uuidString)
         try await AssetExporter.forEachFile(of: asset, in: folder) { file, role, position, count in
+            if let copy = try await ExistingPhotos.copy(
+                of: file.localURL, size: file.size, among: existing, on: store)
+            {
+                files.append(RemotePhoto.File(role: role, path: copy, size: file.size))
+                return
+            }
             _ = try await store.upload(file) { sent in
                 let fraction = (Double(position) + Double(sent) / Double(max(file.size, 1))) / Double(count)
                 Task { @MainActor in self.report(fraction, for: version.id) }
             }
-            files.append(RemotePhoto.File(role: role, path: file.folder + [file.name], size: file.size))
+            files.append(RemotePhoto.File(role: role, path: .backup(file.folder + [file.name]), size: file.size))
         }
         let coordinate = asset.location?.coordinate
         let photo = RemotePhoto(
@@ -256,8 +268,7 @@ final class BackupEngine {
     /// Uploads already refuse cellular by themselves. This check also covers the originals that
     /// Photos would otherwise download from iCloud over cellular.
     private func checkNetwork(_ options: Options) throws {
-        let path = networkMonitor.currentPath
-        if !options.allowsCellular, path.status == .satisfied, path.isExpensive { throw StopReason.cellular }
+        if !options.allowsCellular, NetworkStatus.isCellular { throw StopReason.cellular }
     }
 
     private nonisolated static let exportFolder = URL.temporaryDirectory.appending(path: "Backup")
