@@ -1,4 +1,5 @@
 import Photos
+import PiypCore
 import UIKit
 
 final class PhotoGridViewController: UICollectionViewController, UICollectionViewDataSourcePrefetching {
@@ -6,6 +7,7 @@ final class PhotoGridViewController: UICollectionViewController, UICollectionVie
     private static let spacing: CGFloat = 2
 
     private let remote: RemoteLibrary
+    private let collections: CollectionStore
     private lazy var imageManager = PHCachingImageManager()
     private let thumbnailOptions: PHImageRequestOptions = {
         let options = PHImageRequestOptions()
@@ -19,10 +21,16 @@ final class PhotoGridViewController: UICollectionViewController, UICollectionVie
     private var timeline = PhotoTimeline.empty
     private var version: Int?
     private var backedUp: [String: Double] = [:]
+    private var favorites: Set<String> = []
     private var columns = columnChoices[0]
 
-    init(remote: RemoteLibrary) {
+    private var isSelecting = false
+    private var selected: [String: PhotoItem] = [:]
+    var onSelectionChange: ([PhotoReference]) -> Void = { _ in }
+
+    init(remote: RemoteLibrary, collections: CollectionStore) {
         self.remote = remote
+        self.collections = collections
         super.init(collectionViewLayout: Self.layout(columns: Self.columnChoices[0]))
     }
 
@@ -41,18 +49,65 @@ final class PhotoGridViewController: UICollectionViewController, UICollectionVie
             UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:))))
     }
 
-    func update(timeline: PhotoTimeline, version: Int, backedUp: [String: Double]) {
+    func update(
+        timeline: PhotoTimeline, version: Int, backedUp: [String: Double], favorites: Set<String>, isSelecting: Bool
+    ) {
         self.backedUp = backedUp
+        self.favorites = favorites
+        if self.isSelecting != isSelecting {
+            self.isSelecting = isSelecting
+            selected = [:]
+            collectionView.allowsMultipleSelection = isSelecting
+            for indexPath in collectionView.indexPathsForSelectedItems ?? [] {
+                collectionView.deselectItem(at: indexPath, animated: false)
+            }
+            for case let cell as PhotoCell in collectionView.visibleCells { cell.isSelecting = isSelecting }
+        }
         if self.version != version {
             self.version = version
             self.timeline = timeline
             if PhotoLibrary.isReadable { imageManager.stopCachingImagesForAllAssets() }
             collectionView.reloadData()
+            restoreSelection()
         } else {
             for case let cell as PhotoCell in collectionView.visibleCells {
-                cell.updateBadge(backedUp: backedUp)
+                cell.updateBadges(backedUp: backedUp, favorites: favorites)
             }
         }
+    }
+
+    // MARK: - Selection
+
+    /// `reloadData` forgets it, and some of the photos may be gone.
+    private func restoreSelection() {
+        guard !selected.isEmpty else { return }
+        let count = selected.count
+        for (id, item) in selected {
+            if let index = timeline.index(of: item), let indexPath = timeline.indexPath(for: index) {
+                collectionView.selectItem(at: indexPath, animated: false, scrollPosition: [])
+            } else {
+                selected[id] = nil
+            }
+        }
+        // Not in the middle of an update of SwiftUI.
+        if selected.count < count { Task { reportSelection() } }
+    }
+
+    private func reportSelection() {
+        onSelectionChange(selected.values.map(\.reference))
+    }
+
+    override func collectionView(_ collectionView: UICollectionView, didDeselectItemAt indexPath: IndexPath) {
+        guard isSelecting else { return }
+        selected[timeline.item(at: timeline.index(at: indexPath)).id] = nil
+        reportSelection()
+    }
+
+    /// Sliding a finger sideways selects the photos on its way.
+    override func collectionView(
+        _ collectionView: UICollectionView, shouldBeginMultipleSelectionInteractionAt indexPath: IndexPath
+    ) -> Bool {
+        isSelecting
     }
 
     // MARK: - Layout
@@ -115,7 +170,8 @@ final class PhotoGridViewController: UICollectionViewController, UICollectionVie
         case .remote(let photo):
             cell.show(photo, from: remote)
         }
-        cell.updateBadge(backedUp: backedUp)
+        cell.isSelecting = isSelecting
+        cell.updateBadges(backedUp: backedUp, favorites: favorites)
         return cell
     }
 
@@ -162,8 +218,13 @@ final class PhotoGridViewController: UICollectionViewController, UICollectionVie
     // MARK: - Viewer
 
     override func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        if isSelecting {
+            let item = timeline.item(at: timeline.index(at: indexPath))
+            selected[item.id] = item
+            return reportSelection()
+        }
         let viewer = PhotoViewerController(
-            timeline: timeline, index: timeline.index(at: indexPath), remote: remote)
+            timeline: timeline, index: timeline.index(at: indexPath), remote: remote, collections: collections)
         let navigation = UINavigationController(rootViewController: viewer)
         navigation.modalPresentationStyle = .fullScreen
         navigation.preferredTransition = .zoom { [weak self, weak viewer] _ in

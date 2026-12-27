@@ -12,6 +12,8 @@ The app is written in Swift and has no external dependency. It follows the
   favourites, sharing, deletion and capture details.
 - **Photos on the server**: the ones that are no longer on the iPhone stay in the library and on the map.
   Only their thumbnail is read. The original is downloaded when you open it.
+- **Collections**: albums, favourites, and photos sorted by kind (videos, selfies, screenshots...). Albums
+  mix photos of the iPhone and of the server.
 - **Trash**: a photo deleted from the server goes to the trash of Piyp, on that server. You can restore it,
   or delete it for good.
 - **Free space**: removes from the iPhone the photos whose copy on the server has been read back and compared.
@@ -99,6 +101,22 @@ Nothing leaves this trash by itself: it uses space on the server until you empty
 Corbeille*. That is the only place where Piyp deletes photos from the server for good. Deleting from the
 server is not possible while a backup is running.
 
+## Where albums live
+
+Albums and favourites are saved on the iPhone, then copied to `Piyp/_collections/`, so they survive the app and
+are the same on every iPhone. Each group of changes is a small `.json` file that never changes. When there are
+more than 40 of them, Piyp writes one that replaces them, then deletes the others. Every change carries its
+time, and the latest one wins.
+
+An album holds references, not copies: deleting an album deletes no photo. A photo is found by its
+identifier, or by its date and dimensions once a new iPhone has given it another one.
+
+Favourites of the iPhone are those of iOS. Piyp also copies the ones whose photo is already on the server, so
+that they stay favourites after the photo has left the iPhone.
+
+Selfies, portraits, panoramas, slow motion, time-lapses and screenshots are known by iOS, not by the file. The
+backup now writes them to the index. For a photo saved before that, they are lost once it leaves the iPhone.
+
 ## How thumbnails load
 
 There is no server in between. During a backup, the iPhone writes to `Piyp/_index/`, in groups of 128
@@ -125,6 +143,7 @@ are read in parts.
 | --- | --- |
 | `PiypCore` | Swift package without interface: WebDAV, index and thumbnails, naming, history. `swift test --package-path PiypCore` |
 | `Piyp/Library`, `Piyp/Viewer`, `Piyp/Places` | Library, viewer, map |
+| `Piyp/Collections` | Albums, favourites and media types |
 | `Piyp/Remote` | Photos of the server: thumbnails, originals, streamed videos |
 | `Piyp/People` | Trial: are the thumbnails enough to group photos by person? |
 | `Piyp/Backup` | Export of the originals, backup engine, background tasks, connection |

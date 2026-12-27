@@ -6,6 +6,11 @@ public struct RemotePhoto: Codable, Sendable, Identifiable, Equatable {
         case photo, livePhoto, video
     }
 
+    /// What iOS knows about a photo, and that its file does not say.
+    public enum Trait: String, Sendable, CaseIterable {
+        case selfie, portrait, panorama, screenshot, slowMotion, timelapse
+    }
+
     public struct File: Codable, Sendable, Equatable {
         public enum Role: String, Codable, Sendable {
             case original, raw, pairedVideo, edited, editedPairedVideo
@@ -33,10 +38,14 @@ public struct RemotePhoto: Codable, Sendable, Identifiable, Equatable {
     public let latitude: Double?
     public let longitude: Double?
     public let files: [File]
+    /// Names of `Trait`. As text, so that a trait added later does not make the index unreadable.
+    /// Nil for a photo saved before they were recorded.
+    private let traits: [String]?
 
     public init(
         id: String, date: Date?, kind: Kind, width: Int, height: Int, duration: Double,
-        latitude: Double?, longitude: Double?, files: [File]
+        latitude: Double?, longitude: Double?, files: [File],
+        traits: Set<Trait> = []
     ) {
         self.id = id
         self.date = date
@@ -47,7 +56,12 @@ public struct RemotePhoto: Codable, Sendable, Identifiable, Equatable {
         self.latitude = latitude
         self.longitude = longitude
         self.files = files
+        self.traits = traits.isEmpty ? nil : traits.map(\.rawValue).sorted()
     }
+
+    public func has(_ trait: Trait) -> Bool { traits?.contains(trait.rawValue) == true }
+
+    private var knownTraits: Set<Trait> { Set((traits ?? []).compactMap(Trait.init)) }
 
     /// True for a photo that was already on the server, see `ExistingPhotos`.
     public var isExisting: Bool { id.hasPrefix(ExistingPhotos.identifierPrefix) }
@@ -65,7 +79,8 @@ public struct RemotePhoto: Codable, Sendable, Identifiable, Equatable {
         guard let first = files.first else { return nil }
         return RemotePhoto(
             id: isExisting ? ExistingPhotos.identifier(for: first.path) : id, date: date, kind: kind,
-            width: width, height: height, duration: duration, latitude: latitude, longitude: longitude, files: files)
+            width: width, height: height, duration: duration, latitude: latitude, longitude: longitude, files: files,
+            traits: knownTraits)
     }
 
     /// The file to show: the edited version if there is one.

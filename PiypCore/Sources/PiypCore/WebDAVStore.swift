@@ -185,7 +185,7 @@ public actor WebDAVStore: RemoteStore {
     /// Like `prepare()`, but refuses a folder that is already used for something else.
     public func adopt() async throws {
         let entries = try await contents(of: .backup([]))
-        let isOurs = entries.allSatisfy { $0.isFolder && $0.name.wholeMatch(of: #/[0-9]{4}|_index|_trash/#) != nil }
+        let isOurs = entries.allSatisfy { $0.isFolder && $0.name.wholeMatch(of: #/[0-9]{4}|_index|_trash|_collections/#) != nil }
         guard isOurs else { throw RemoteStoreError.folderInUse }
         try await prepare()
     }
@@ -263,7 +263,7 @@ public actor WebDAVStore: RemoteStore {
     }
 
     public func remove(_ path: RemotePath) async throws {
-        guard path.isInTrash else { throw RemoteStoreError.accessDenied }
+        guard path.isRemovable else { throw RemoteStoreError.accessDenied }
         let url = url(of: path, isFolder: path.components.count == 2 && !path.name.hasSuffix(".json"))
         try await retrying {
             guard try await self.client.entry(at: url) != nil else { return }

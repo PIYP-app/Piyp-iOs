@@ -41,6 +41,11 @@ enum PhotoItem: Identifiable {
         }
     }
 
+    /// What an album keeps to find this photo again.
+    var reference: PhotoReference {
+        PhotoReference(id: id, date: date, width: Int(pixelSize.width), height: Int(pixelSize.height))
+    }
+
     var coordinate: CLLocationCoordinate2D? {
         switch self {
         case .local(let asset):
@@ -65,7 +70,7 @@ struct PhotoTimeline: @unchecked Sendable {
 
     /// Two photos with the same time and dimensions are the same one, which recognises a photo that
     /// was given a new identifier by a new iPhone.
-    private struct Fingerprint: Hashable {
+    struct Fingerprint: Hashable {
         let milliseconds: Int
         let width: Int
         let height: Int
