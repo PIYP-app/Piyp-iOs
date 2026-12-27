@@ -9,6 +9,9 @@ final class PhotoPageController: UIViewController, UIScrollViewDelegate {
     let item: PhotoItem
     private let remote: RemoteLibrary
     private let onTap: () -> Void
+    /// A part of the photo to frame, between 0 and 1 from its top left corner.
+    private let highlight: CGRect?
+    private let highlightView = UIView()
     private let scrollView = UIScrollView()
     private let content = UIView()
     private let imageView = UIImageView()
@@ -22,10 +25,11 @@ final class PhotoPageController: UIViewController, UIScrollViewDelegate {
     private var pixelSize: CGSize
     private var video: RemoteVideo?
 
-    init(item: PhotoItem, remote: RemoteLibrary, onTap: @escaping () -> Void) {
+    init(item: PhotoItem, remote: RemoteLibrary, highlight: CGRect? = nil, onTap: @escaping () -> Void) {
         self.item = item
         pixelSize = item.pixelSize
         self.remote = remote
+        self.highlight = highlight
         self.onTap = onTap
         super.init(nibName: nil, bundle: nil)
     }
@@ -52,6 +56,14 @@ final class PhotoPageController: UIViewController, UIScrollViewDelegate {
             view.frame = content.bounds
             view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             content.addSubview(view)
+        }
+
+        if highlight != nil {
+            highlightView.isUserInteractionEnabled = false
+            highlightView.layer.borderColor = UIColor.systemYellow.cgColor
+            highlightView.layer.borderWidth = 2
+            highlightView.layer.cornerRadius = 6
+            content.addSubview(highlightView)
         }
 
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:)))
@@ -93,6 +105,13 @@ final class PhotoPageController: UIViewController, UIScrollViewDelegate {
         let ratio = min(layoutSize.width / max(pixelSize.width, 1), layoutSize.height / max(pixelSize.height, 1))
         content.frame.size = CGSize(width: max(pixelSize.width, 1) * ratio, height: max(pixelSize.height, 1) * ratio)
         scrollView.contentSize = content.frame.size
+        if let highlight {
+            let size = content.bounds.size
+            highlightView.frame = CGRect(
+                x: highlight.minX * size.width, y: highlight.minY * size.height,
+                width: highlight.width * size.width, height: highlight.height * size.height
+            ).insetBy(dx: -4, dy: -4)
+        }
         center()
     }
 
