@@ -24,8 +24,15 @@ final class FaceTrial {
     struct Group: Identifiable, Sendable {
         let id: String
         let photoCount: Int
-        /// A few of the faces, to look at.
-        let images: [UIImage]
+        let faces: [Portrait]
+    }
+
+    /// A face cut out of its photo.
+    struct Portrait: Identifiable, Sendable {
+        let id: Int
+        let photoID: String
+        let bounds: CGRect
+        let image: UIImage
     }
 
     struct Result: Sendable {
@@ -62,8 +69,7 @@ final class FaceTrial {
     private static let batchSize = 16
     private static let parallelDownloads = 3
     private nonisolated static let originalSide = 3000
-    private nonisolated static let faceSide = 120.0
-    private nonisolated static let facesPerGroup = 30
+    private nonisolated static let faceSide = 200.0
 
     private(set) var step = Step.idle
     private(set) var message: String?
@@ -229,9 +235,9 @@ final class FaceTrial {
         _ faces: [GroupedFace], with pictures: [Picture]
     ) async -> (groups: [Group], faceWidth: Int) {
         let members = Dictionary(grouping: faces, by: \.groupID).filter { $0.value.count > 1 }
-        let shown = Dictionary(grouping: members.values.flatMap { $0.prefix(facesPerGroup) }, by: \.photoID)
         let all = Dictionary(grouping: faces, by: \.photoID)
-        var images: [String: [UIImage]] = [:]
+        var portraits: [String: [Portrait]] = [:]
+        var count = 0
         var widths: [Double] = []
         for picture in pictures {
             guard let found = all[picture.photoID] else { continue }
@@ -240,13 +246,16 @@ final class FaceTrial {
                       let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
                 else { return }
                 widths += found.map { $0.bounds.width * Double(image.width) }
-                for face in shown[picture.photoID] ?? [] {
-                    if let cut = cut(face.bounds, from: image) { images[face.groupID, default: []].append(cut) }
+                for face in found where members[face.groupID] != nil {
+                    guard let cut = cut(face.bounds, from: image) else { continue }
+                    count += 1
+                    portraits[face.groupID, default: []].append(
+                        Portrait(id: count, photoID: face.photoID, bounds: face.bounds, image: cut))
                 }
             }
         }
         let groups = members.map { id, faces in
-            Group(id: id, photoCount: Set(faces.map(\.photoID)).count, images: images[id] ?? [])
+            Group(id: id, photoCount: Set(faces.map(\.photoID)).count, faces: portraits[id] ?? [])
         }
         widths.sort()
         return (

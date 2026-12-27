@@ -7,8 +7,11 @@ import SwiftUI
 struct FaceTrialView: View {
     @State private var trial: FaceTrial
     @State private var showsOriginals = false
+    @State private var openedGroup: FaceTrial.Group?
+    private let remote: RemoteLibrary
 
     init(remote: RemoteLibrary, settings: BackupSettings) {
+        self.remote = remote
         _trial = State(initialValue: FaceTrial(remote: remote, allowsCellular: { settings.allowsCellular }))
     }
 
@@ -25,6 +28,8 @@ struct FaceTrialView: View {
         .navigationTitle("Essai des visages")
         .navigationBarTitleDisplayMode(.inline)
         .onDisappear { trial.stop() }
+        // A sheet, because leaving this screen stops the analysis.
+        .sheet(item: $openedGroup) { FaceGroupView(group: $0, photos: trial.sample, remote: remote) }
         .onChange(of: trial.originals == nil) { _, isMissing in if isMissing { showsOriginals = false } }
     }
 
@@ -121,23 +126,34 @@ struct FaceTrialView: View {
                 .pickerStyle(.segmented)
             }
             ForEach(result.groups) { group in
-                VStack(alignment: .leading) {
-                    Text(group.photoCount == 1 ? "1 photo" : "\(group.photoCount) photos").font(.subheadline)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack {
-                            ForEach(Array(group.images.enumerated()), id: \.offset) { _, image in
-                                Image(uiImage: image).resizable().scaledToFill()
-                                    .frame(width: 60, height: 60).clipShape(.circle)
+                Button {
+                    openedGroup = group
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(group.photoCount == 1 ? "1 photo" : "\(group.photoCount) photos").font(.subheadline)
+                            HStack {
+                                ForEach(group.faces.prefix(4)) { face in
+                                    Image(uiImage: face.image).resizable().scaledToFill()
+                                        .frame(width: 60, height: 60).clipShape(.circle)
+                                }
                             }
                         }
+                        Spacer()
+                        Image(systemName: "chevron.right").foregroundStyle(.secondary)
                     }
-                    .frame(height: 60)
+                    .contentShape(.rect)
                 }
+                .buttonStyle(.plain)
             }
         } header: {
             Text("Groupes")
         } footer: {
-            Text("Chaque ligne devrait montrer une seule personne. Les visages vus une seule fois n'y sont pas.")
+            Text(
+                """
+                Touche un groupe pour voir tous ses visages : ce devrait être une seule personne. Les visages vus \
+                une seule fois n'y sont pas.
+                """)
         }
     }
 }
