@@ -19,7 +19,8 @@ The app is written in Swift and has no external dependency. It follows the
 - **With or without the photos of the iPhone**: the app works with the storage alone. It only asks for
   access to the photo library when you tap *Afficher les photos de cet iPhone*.
 - **Backup**: sends the originals (including RAW files, the video of Live Photos and the edited version) to
-  `Piyp/YYYY/MM/`. It continues when you leave the app, and can run while charging if you turn that on.
+  `Piyp/YYYY/MM/`. It continues when you leave the app. If you turn it on, it also runs by itself while the
+  iPhone charges, or when you open the app.
 
 ## Run the app
 
@@ -62,6 +63,12 @@ WebDAV is not available with
 - A file is sent under a temporary name, then renamed once its size has been checked. WebDAV gives no
   hash of the content, so only the size is verified.
 - The name contains a hash of the content, so reinstalling the app does not create duplicates.
+- Nothing is saved by itself until you turn on *Sauvegarde automatique*. iOS then picks the time while the
+  iPhone charges, and may skip a night.
+- When the network drops, the backup waits up to five minutes and goes on. After an interruption, the
+  next backup only sends what is missing.
+- A photo that keeps failing goes to the end of the queue, so it does not block the others.
+- With automatic backup on, a notification warns you when no backup has succeeded for 7 days.
 - WebDAV cannot resume an upload: an interrupted video starts again from zero.
 - A photo deleted from the iPhone stays on the server, unless you choose to delete it from both.
 - A photo of the iPhone that is already in an added folder, byte for byte, is not sent again. Its only

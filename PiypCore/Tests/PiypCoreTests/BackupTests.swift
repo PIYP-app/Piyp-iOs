@@ -55,6 +55,32 @@ import Testing
         #expect(pending.map(\.id) == ["edited", "new"])
     }
 
+    @Test func letsOthersGoBeforeAssetsThatKeepFailing() {
+        let library = ["a", "b", "c", "d"].map { AssetVersion(id: $0, modified: nil) }
+        let pending = BackupPlan.pending(library: library, backedUp: [:], attempts: ["a": 5, "b": 1, "c": 2])
+        #expect(pending.map(\.id) == ["b", "d", "c", "a"])
+    }
+
+    @Test func remembersAttemptsAndTheLastRun() async throws {
+        let url = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).sqlite")
+        let ledger = try BackupLedger(url: url)
+        for id in ["x", "x", "y"] { try await ledger.recordAttempt(id, destination: "a") }
+        try await ledger.clearAttempts("y", destination: "a")
+        #expect(try await ledger.lastRun(destination: "a") == nil)
+        try await ledger.recordRun(at: .now, problem: "plein", destination: "a")
+        #expect(try await ledger.lastRun(destination: "a") == .init(completed: nil, problem: "plein"))
+        let date = Date(timeIntervalSinceReferenceDate: 1000)
+        try await ledger.recordRun(at: date, problem: nil, destination: "a")
+        #expect(try await ledger.lastRun(destination: "a") == .init(completed: date, problem: nil))
+        try await ledger.recordRun(at: .now, problem: "coupure", destination: "a")
+
+        let reopened = try BackupLedger(url: url)
+        try await reopened.move(from: "a", to: "b")
+        #expect(try await reopened.attempts(destination: "b") == ["x": 2])
+        #expect(try await reopened.lastRun(destination: "b") == .init(completed: date, problem: "coupure"))
+        #expect(try await reopened.lastRun(destination: "a") == nil)
+    }
+
     @Test func remembersBackupsPerDestination() async throws {
         let url = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).sqlite")
         let asset = AssetVersion(id: "é/L0/001", modified: Date(timeIntervalSinceReferenceDate: 12.345678))

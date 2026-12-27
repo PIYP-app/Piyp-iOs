@@ -414,7 +414,15 @@ final class RemoteLibrary: BackgroundWork {
 
     /// Moves a photo to the trash of the server. It disappears at once, and comes back if that fails.
     func delete(_ photo: RemotePhoto) async throws {
-        guard backup?.isRunning != true else { throw DeletionError.backupRunning }
+        guard let backup else { return try await moveToTrash(photo) }
+        guard !backup.isRunning || backup.isRunningByItself else { throw DeletionError.backupRunning }
+        // Hidden first, because the backup may take a moment to stop.
+        deleting.insert(photo.id)
+        photos.removeAll { $0.id == photo.id }
+        try await backup.interrupted { try await moveToTrash(photo) }
+    }
+
+    private func moveToTrash(_ photo: RemotePhoto) async throws {
         deleting.insert(photo.id)
         photos.removeAll { $0.id == photo.id }
         do {

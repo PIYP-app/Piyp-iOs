@@ -14,6 +14,7 @@ final class BackupSettings {
         static let allowsCellular = "allowsCellular"
         static let includesVideos = "includesVideos"
         static let nightlyBackup = "nightlyBackup"
+        static let backupWhenOpened = "backupWhenOpened"
         static let nightlyThumbnails = "nightlyThumbnails"
     }
 
@@ -35,6 +36,10 @@ final class BackupSettings {
         didSet { defaults.set(isNightlyBackupEnabled, forKey: Key.nightlyBackup) }
     }
 
+    var isBackupWhenOpenedEnabled: Bool {
+        didSet { defaults.set(isBackupWhenOpenedEnabled, forKey: Key.backupWhenOpened) }
+    }
+
     var isNightlyThumbnailsEnabled: Bool {
         didSet { defaults.set(isNightlyThumbnailsEnabled, forKey: Key.nightlyThumbnails) }
     }
@@ -52,12 +57,16 @@ final class BackupSettings {
         allowsCellular = defaults.bool(forKey: Key.allowsCellular)
         includesVideos = defaults.bool(forKey: Key.includesVideos)
         isNightlyBackupEnabled = defaults.bool(forKey: Key.nightlyBackup)
+        isBackupWhenOpenedEnabled = defaults.bool(forKey: Key.backupWhenOpened)
         isNightlyThumbnailsEnabled = defaults.bool(forKey: Key.nightlyThumbnails)
     }
 
     var isConfigured: Bool { account != nil && workFolder != nil }
 
-    /// Nothing leaves the iPhone at night unless the person has turned it on.
+    var isAutomaticBackupEnabled: Bool { isNightlyBackupEnabled || isBackupWhenOpenedEnabled }
+
+    /// Nothing leaves the iPhone by itself unless the person has turned it on.
+    var backsUpWhenOpened: Bool { isConfigured && isBackupWhenOpenedEnabled && PhotoLibrary.isReadable }
     var backsUpAtNight: Bool { isConfigured && isNightlyBackupEnabled && PhotoLibrary.isReadable }
     var preparesThumbnailsAtNight: Bool { isConfigured && isNightlyThumbnailsEnabled && !sourceFolders.isEmpty }
 

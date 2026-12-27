@@ -152,6 +152,7 @@ final class PiypUITests: XCTestCase {
         for _ in 0..<6 { app.swipeDown() }
         app.buttons["Sauvegarder maintenant"].tap()
         XCTAssertTrue(app.staticTexts["Tout est sauvegardé"].waitForExistence(timeout: 240))
+        capture("16-sauvegarde-complete")
         let link = app.buttons["Libérer de l'espace sur l'iPhone"]
         scroll(to: link)
         link.tap()
