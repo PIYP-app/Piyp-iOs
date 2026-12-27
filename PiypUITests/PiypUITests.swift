@@ -65,14 +65,21 @@ final class PiypUITests: XCTestCase {
         capture("21-recherche")
         tap(field, until: app.keyboards.firstMatch)
         field.typeText("photos de novembre 2026")
-        XCTAssertTrue(app.navigationBars["6 photos"].waitForExistence(timeout: 30))
-        XCTAssertTrue(app.cells["photo"].firstMatch.waitForExistence(timeout: 15))
+        try await waitForPhotos(6)
         capture("22-resultats")
         field.typeText(" lyon")
-        XCTAssertTrue(app.navigationBars["1 photo"].waitForExistence(timeout: 30))
+        try await waitForPhotos(1)
         field.typeText(" zblorg")
         XCTAssertTrue(text(containing: "Piyp ne connaît pas").waitForExistence(timeout: 30))
         capture("23-mot-inconnu")
+    }
+
+    /// iOS may hide the title, which gives their number, while the person types.
+    private func waitForPhotos(_ count: Int) async throws {
+        let photos = app.cells.matching(identifier: "photo")
+        let deadline = Date.now.addingTimeInterval(30)
+        while photos.count != count, Date.now < deadline { try await Task.sleep(for: .milliseconds(500)) }
+        XCTAssertEqual(photos.count, count, app.debugDescription)
     }
 
     /// Makes an album, fills it, marks a favourite, then leaves everything as it was.
