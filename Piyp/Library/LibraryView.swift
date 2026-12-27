@@ -1,3 +1,4 @@
+import PiypCore
 import SwiftUI
 
 struct LibraryView: View {
@@ -7,6 +8,9 @@ struct LibraryView: View {
     @Environment(BackupSettings.self) private var settings
     @State private var isConnecting = false
     @State private var isAddingFolder = false
+    /// The selected photos, or nil outside of a selection.
+    @State private var selection: [PhotoReference]?
+    @State private var isChoosingAlbum = false
 
     var body: some View {
         NavigationStack {
@@ -18,15 +22,24 @@ struct LibraryView: View {
                 } else {
                     PhotoGrid(
                         timeline: library.timeline, version: library.version, backedUp: backup.backedUp,
-                        remote: remote)
+                        remote: remote, selection: $selection)
                         .ignoresSafeArea()
+                        .toolbar { SelectionToolbar(selection: $selection) { addButton } }
                 }
             }
-            .navigationTitle("Photos")
+            .navigationTitle(selection?.selectionTitle ?? "Photos")
             .navigationBarTitleDisplayMode(.inline)
         }
         .sheet(isPresented: $isConnecting) { ConnectionView() }
         .sheet(isPresented: $isAddingFolder) { SourceFolderView() }
+        .sheet(isPresented: $isChoosingAlbum, onDismiss: { selection = nil }) {
+            AlbumPicker(photos: selection ?? [])
+        }
+    }
+
+    private var addButton: some View {
+        Button("Ajouter à un album", systemImage: "rectangle.stack.badge.plus") { isChoosingAlbum = true }
+            .disabled(selection?.isEmpty ?? true)
     }
 
     /// Offers what would bring photos here.
@@ -85,12 +98,21 @@ struct PhotoGrid: UIViewControllerRepresentable {
     let version: Int
     let backedUp: [String: Double]
     let remote: RemoteLibrary
+    /// Nil opens the photos, anything else selects them.
+    var selection: Binding<[PhotoReference]?> = .constant(nil)
+    @Environment(CollectionStore.self) private var collections
 
     func makeUIViewController(context: Context) -> PhotoGridViewController {
-        PhotoGridViewController(remote: remote)
+        PhotoGridViewController(remote: remote, collections: collections)
     }
 
     func updateUIViewController(_ controller: PhotoGridViewController, context: Context) {
-        controller.update(timeline: timeline, version: version, backedUp: backedUp)
+        controller.onSelectionChange = { photos in
+            // The last taps may arrive after the end of the selection.
+            if selection.wrappedValue != nil { selection.wrappedValue = photos }
+        }
+        controller.update(
+            timeline: timeline, version: version, backedUp: backedUp, favorites: collections.favoriteIdentifiers,
+            isSelecting: selection.wrappedValue != nil)
     }
 }

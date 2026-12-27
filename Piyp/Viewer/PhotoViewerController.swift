@@ -15,6 +15,7 @@ final class PhotoViewerController: UIViewController, UIPageViewControllerDataSou
     private var deleted: Set<String> = []
     private var lastRequest = 0
     private let remote: RemoteLibrary
+    private let collections: CollectionStore
     private let pages = UIPageViewController(
         transitionStyle: .scroll, navigationOrientation: .horizontal, options: [.interPageSpacing: 16])
     private var isChromeHidden = false
@@ -28,11 +29,12 @@ final class PhotoViewerController: UIViewController, UIPageViewControllerDataSou
         title: "Partager", image: UIImage(systemName: "square.and.arrow.up"),
         primaryAction: UIAction { [weak self] _ in self?.share() })
 
-    init(timeline: PhotoTimeline, index: Int, remote: RemoteLibrary) {
+    init(timeline: PhotoTimeline, index: Int, remote: RemoteLibrary, collections: CollectionStore) {
         self.timeline = timeline
         assets = timeline.assets
         remotePhotos = timeline.remote
         self.remote = remote
+        self.collections = collections
         currentItem = timeline.item(at: index)
         super.init(nibName: nil, bundle: nil)
     }
@@ -62,6 +64,9 @@ final class PhotoViewerController: UIViewController, UIPageViewControllerDataSou
             UIBarButtonItem(
                 title: "Informations", image: UIImage(systemName: "info.circle"),
                 primaryAction: UIAction { [weak self] _ in self?.showInformation() }),
+            UIBarButtonItem(
+                title: "Ajouter à un album", image: UIImage(systemName: "rectangle.stack.badge.plus"),
+                primaryAction: UIAction { [weak self] _ in self?.showAlbums() }),
             .flexibleSpace(),
             deleteButton,
         ]
@@ -88,13 +93,9 @@ final class PhotoViewerController: UIViewController, UIPageViewControllerDataSou
     private func didShow(_ item: PhotoItem) {
         currentItem = item
         navigationItem.title = item.date?.formatted(date: .long, time: .shortened)
-        var isFavorite = false
-        var isLocal = false
-        if case .local(let asset) = item { (isFavorite, isLocal) = (asset.isFavorite, true) }
+        let isFavorite = collections.isFavorite(item)
         favoriteButton.title = isFavorite ? "Retirer des favoris" : "Ajouter aux favoris"
         favoriteButton.image = UIImage(systemName: isFavorite ? "heart.fill" : "heart")
-        // The server has no favourites.
-        favoriteButton.isEnabled = isLocal
     }
 
     private func neighbor(of controller: UIViewController, offset: Int) -> UIViewController? {
@@ -179,8 +180,13 @@ final class PhotoViewerController: UIViewController, UIPageViewControllerDataSou
     // MARK: - Actions
 
     private func toggleFavorite() {
-        guard case .local(let asset) = currentItem else { return }
-        Task { await perform { PHAssetChangeRequest(for: asset).isFavorite = !asset.isFavorite } }
+        switch currentItem {
+        case .local(let asset):
+            Task { await perform { PHAssetChangeRequest(for: asset).isFavorite = !asset.isFavorite } }
+        case .remote(let photo):
+            collections.setFavorite(photo, !collections.isFavorite(currentItem))
+            didShow(currentItem)
+        }
     }
 
     private func delete() {
@@ -295,8 +301,16 @@ final class PhotoViewerController: UIViewController, UIPageViewControllerDataSou
         }
     }
 
+    private func showAlbums() {
+        showSheet(AlbumPicker(photos: [currentItem.reference]).environment(collections).environment(remote))
+    }
+
     private func showInformation() {
-        let sheet = UIHostingController(rootView: PhotoInformationView(item: currentItem, remote: remote))
+        showSheet(PhotoInformationView(item: currentItem, remote: remote))
+    }
+
+    private func showSheet(_ view: some View) {
+        let sheet = UIHostingController(rootView: view)
         sheet.sheetPresentationController?.detents = [.medium(), .large()]
         sheet.sheetPresentationController?.prefersGrabberVisible = true
         present(sheet, animated: true)

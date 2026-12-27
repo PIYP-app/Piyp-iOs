@@ -20,6 +20,12 @@ final class PhotoCell: UICollectionViewCell {
     private let durationLabel = UILabel()
     private let backupBadge = UIImageView()
     private let favoriteBadge = UIImageView(image: UIImage(systemName: "heart.fill"))
+    private let selectionMark = UIImageView(
+        image: UIImage(
+            systemName: "checkmark.circle.fill",
+            withConfiguration: UIImage.SymbolConfiguration(paletteColors: [.white, .systemBlue])))
+    /// Otherwise a cell is only selected for the time of a tap.
+    var isSelecting = false { didSet { updateSelection() } }
     private var manager: PHImageManager?
     private var request: PHImageRequestID?
     private var loading: Task<Void, Never>?
@@ -49,7 +55,12 @@ final class PhotoCell: UICollectionViewCell {
             contentView.addSubview(badge)
             badge.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -4).isActive = true
         }
+        selectionMark.isHidden = true
+        selectionMark.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(selectionMark)
         NSLayoutConstraint.activate([
+            selectionMark.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 4),
+            selectionMark.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -4),
             favoriteBadge.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 4),
             backupBadge.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -4),
             durationLabel.trailingAnchor.constraint(equalTo: backupBadge.leadingAnchor, constant: -4),
@@ -62,6 +73,15 @@ final class PhotoCell: UICollectionViewCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("Not used with storyboards") }
 
+    override var isSelected: Bool { didSet { updateSelection() } }
+
+    private func updateSelection() {
+        let isMarked = isSelecting && isSelected
+        selectionMark.isHidden = !isMarked
+        imageView.alpha = isMarked ? 0.6 : 1
+        accessibilityTraits = isMarked ? [.button, .image, .selected] : [.button, .image]
+    }
+
     override func prepareForReuse() {
         super.prepareForReuse()
         cancelRequest()
@@ -71,7 +91,6 @@ final class PhotoCell: UICollectionViewCell {
 
     func show(_ asset: PHAsset, size: CGSize, manager: PHImageManager, options: PHImageRequestOptions) {
         prepare(for: .local(asset))
-        favoriteBadge.isHidden = !asset.isFavorite
         self.manager = manager
         let identifier = asset.localIdentifier
         request = manager.requestImage(for: asset, targetSize: size, contentMode: .aspectFill, options: options) {
@@ -84,7 +103,6 @@ final class PhotoCell: UICollectionViewCell {
 
     func show(_ photo: RemotePhoto, from remote: RemoteLibrary) {
         prepare(for: .remote(photo))
-        favoriteBadge.isHidden = true
         imageView.image = remote.cachedThumbnail(for: photo)
         guard imageView.image == nil else { return }
         loading = Task { [weak self] in
@@ -95,7 +113,13 @@ final class PhotoCell: UICollectionViewCell {
     }
 
     /// A tick for a local photo that is also on the server, an arrow for one that is only there.
-    func updateBadge(backedUp: [String: Double]) {
+    /// - Parameter favorites: the ones of the server. iOS knows those of the iPhone.
+    func updateBadges(backedUp: [String: Double], favorites: Set<String>) {
+        favoriteBadge.isHidden = switch item {
+        case .local(let asset): !asset.isFavorite
+        case .remote(let photo): !favorites.contains(photo.id)
+        case nil: true
+        }
         switch item {
         case .local(let asset): backupBadge.image = backedUp[asset.localIdentifier] == nil ? nil : Self.savedSymbol
         case .remote: backupBadge.image = Self.remoteSymbol
