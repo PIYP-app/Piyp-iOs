@@ -21,7 +21,7 @@ struct PlacesView: View {
         PhotoMap(timeline: library.timeline, version: library.version, remote: remote) { identifiers, coordinate in
             Task {
                 async let timeline = library.timeline.subset(withIdentifiers: identifiers)
-                async let title = Self.placeName(at: coordinate)
+                async let title = PlaceNames.find(coordinate)
                 selection = await Selection(identifiers: identifiers, timeline: timeline, title: title ?? "Lieu")
             }
         }
@@ -45,12 +45,6 @@ struct PlacesView: View {
             }
             .presentationDetents([.medium, .large])
         }
-    }
-
-    private static func placeName(at coordinate: CLLocationCoordinate2D) async -> String? {
-        let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
-        let item = try? await MKReverseGeocodingRequest(location: location)?.mapItems.first
-        return item?.addressRepresentations?.cityWithContext ?? item?.name
     }
 }
 

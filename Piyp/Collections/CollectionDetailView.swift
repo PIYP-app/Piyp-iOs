@@ -7,6 +7,7 @@ struct CollectionDetailView: View {
     @Environment(CollectionStore.self) private var collections
     @Environment(RemoteLibrary.self) private var remote
     @Environment(BackupEngine.self) private var backup
+    @Environment(PlaceNames.self) private var places
     @Environment(\.dismiss) private var dismiss
     @State private var timeline: PhotoTimeline?
     @State private var version = 0
@@ -80,6 +81,8 @@ struct CollectionDetailView: View {
         case .album: album?.name ?? ""
         case .favorites: "Favoris"
         case .category(let category): category.title
+        case .trip(let id): collections.trip(id).flatMap { places.name(at: $0.coordinate) } ?? "Voyage"
+        case .phoneAlbum(let id): collections.phoneAlbum(id)?.name ?? ""
         }
     }
 

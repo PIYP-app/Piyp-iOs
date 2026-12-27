@@ -3,8 +3,21 @@ import PiypCore
 
 /// Where the photos of each collection are in the library. Positions follow its order, newest first.
 struct CollectionIndex: @unchecked Sendable {
+    struct Trip: Identifiable {
+        /// The day it starts and the day it ends.
+        let id: String
+        let positions: [Int]
+        let start: Date
+        let end: Date
+        /// Where most of its photos were taken.
+        let coordinate: CLLocationCoordinate2D
+
+        var dates: String { (start..<end).formatted(.interval.day().month(.abbreviated).year()) }
+    }
+
     static let empty = CollectionIndex(
-        timeline: .empty, positions: [:], fingerprints: [:], categories: [:], localFavorites: [], savedFavorites: [])
+        timeline: .empty, positions: [:], fingerprints: [:], categories: [:], localFavorites: [], savedFavorites: [],
+        trips: [])
 
     let timeline: PhotoTimeline
     private let positions: [String: Int]
@@ -14,6 +27,8 @@ struct CollectionIndex: @unchecked Sendable {
     let localFavorites: [Int]
     /// Identifiers of those that are also on the server.
     let savedFavorites: [String]
+    /// The latest one first.
+    let trips: [Trip]
 
     /// Reads every photo, so it runs off the main thread.
     @concurrent
@@ -24,6 +39,8 @@ struct CollectionIndex: @unchecked Sendable {
         var categories: [MediaCategory: [Int]] = [:]
         var localFavorites: [Int] = []
         var savedFavorites: [String] = []
+        var located: [Int] = []
+        var points: [TripFinder.Point] = []
         let saved = Set(timeline.remote.lazy.map(\.id))
         let systemAlbums = systemAlbums()
 
@@ -42,15 +59,28 @@ struct CollectionIndex: @unchecked Sendable {
                     }
                     if isInside { categories[category, default: []].append(position) }
                 }
+                if let date = item.date, let coordinate = item.coordinate, CLLocationCoordinate2DIsValid(coordinate) {
+                    located.append(position)
+                    points.append(
+                        TripFinder.Point(date: date, latitude: coordinate.latitude, longitude: coordinate.longitude))
+                }
                 if case .local(let asset) = item, asset.isFavorite {
                     localFavorites.append(position)
                     if saved.contains(asset.localIdentifier) { savedFavorites.append(asset.localIdentifier) }
                 }
             }
         }
+        let trips = TripFinder().trips(in: points).map { trip in
+            let (start, end) = (points[trip.points.last!].date, points[trip.points[0]].date)
+            let main = points[trip.main]
+            return Trip(
+                id: "\(start.formatted(.iso8601.year().month().day()))/\(end.formatted(.iso8601.year().month().day()))",
+                positions: trip.points.map { located[$0] }, start: start, end: end,
+                coordinate: CLLocationCoordinate2D(latitude: main.latitude, longitude: main.longitude))
+        }
         return CollectionIndex(
             timeline: timeline, positions: positions, fingerprints: fingerprints, categories: categories,
-            localFavorites: localFavorites, savedFavorites: savedFavorites)
+            localFavorites: localFavorites, savedFavorites: savedFavorites, trips: trips)
     }
 
     private static func systemAlbums() -> [MediaCategory: Set<String>] {
