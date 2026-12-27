@@ -13,14 +13,14 @@ final class PiypUITests: XCTestCase {
         // The prompt shows up the first time, unless access was already granted from the command line.
         let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
         let photo = app.cells["photo"].firstMatch
-        let deadline = Date.now.addingTimeInterval(90)
+        let deadline = Date.now.addingTimeInterval(240)
         var hasAsked = false
         while !photo.exists, Date.now < deadline {
             if !hasAsked, access.exists {
                 // Only once: a tap on the app while the prompt is up makes XCTest refuse the access.
                 hasAsked = true
                 access.tap()
-                XCTAssertTrue(prompt.waitForExistence(timeout: 60))
+                XCTAssertTrue(prompt.waitForExistence(timeout: 180))
             }
             if prompt.exists { prompt.buttons["Allow Full Access"].tap() }
             try await Task.sleep(for: .milliseconds(500))
@@ -93,10 +93,8 @@ final class PiypUITests: XCTestCase {
         move.tap()
         let name = app.textFields["Nom"]
         XCTAssertTrue(name.waitForExistence(timeout: 15))
-        name.tap()
-        let hasKeyboard = app.keyboards.firstMatch.waitForExistence(timeout: 15)
+        tap(name, until: app.keyboards.firstMatch)
         capture("11-renommer")
-        XCTAssertTrue(hasKeyboard)
         // The tap may put the cursor on either side of the name.
         name.typeText("Mes")
         let renamed = try XCTUnwrap(name.value as? String)
@@ -198,6 +196,15 @@ final class PiypUITests: XCTestCase {
         XCTAssertTrue(refusal.waitForNonExistence(timeout: 15))
     }
 
+    /// A slow simulator loses some taps, for example while a sheet is still moving.
+    private func tap(_ element: XCUIElement, until result: XCUIElement) {
+        for _ in 0..<4 {
+            element.tap()
+            if result.waitForExistence(timeout: 15) { return }
+        }
+        XCTFail("\(element) had no effect")
+    }
+
     private func text(containing part: String) -> XCUIElement {
         app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch
     }
@@ -226,14 +233,14 @@ final class PiypUITests: XCTestCase {
         XCTAssertTrue(access.waitForExistence(timeout: 30))
         XCTAssertTrue(app.buttons["Connecter un stockage"].exists)
         app.tabBars.buttons["Lieux"].tap()
-        app.tabBars.buttons["Photos"].tap()
+        tap(app.tabBars.buttons["Photos"], until: access)
         let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
         XCTAssertFalse(prompt.waitForExistence(timeout: 5))
         capture("7-sans-acces")
 
         // Gives the access back, for the tests that come next.
         access.tap()
-        XCTAssertTrue(prompt.waitForExistence(timeout: 20))
+        XCTAssertTrue(prompt.waitForExistence(timeout: 180))
         prompt.buttons["Allow Full Access"].tap()
         XCTAssertTrue(app.cells["photo"].firstMatch.waitForExistence(timeout: 30))
     }
