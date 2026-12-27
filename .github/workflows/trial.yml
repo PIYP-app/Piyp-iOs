@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        set: [cats, dogs, coco]
+        set: [dogs]
     runs-on: macos-26-intel
     timeout-minutes: 40
     steps:
@@ -27,7 +27,7 @@ jobs:
             curl -sSL https://zenodo.org/api/records/12578449 | jq -r '.files[]|[.key,.size,.links.self]|@tsv' | tee dogs.tsv
             url=$(grep -i large dogs.tsv | head -1 | cut -f3); [ -n "$url" ] || url=$(head -1 dogs.tsv | cut -f3)
             curl -sSL --fail --max-time 900 -w '%{size_download} %{time_total}\n' -o x.zip "$url"
-            unzip -q x.zip -d dogs ;;
+            python3 ../Scripts/trial/extract.py x.zip dogs ;;
           coco)
             curl -sSL --fail -o a.zip http://images.cocodataset.org/annotations/annotations_trainval2017.zip
             unzip -q a.zip annotations/instances_val2017.json ;;
