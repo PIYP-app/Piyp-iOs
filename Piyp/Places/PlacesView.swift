@@ -15,14 +15,16 @@ struct PlacesView: View {
     @Environment(PhotoLibrary.self) private var library
     @Environment(RemoteLibrary.self) private var remote
     @Environment(BackupEngine.self) private var backup
+    @Environment(PlaceNames.self) private var places
     @State private var selection: Selection?
 
     var body: some View {
         PhotoMap(timeline: library.timeline, version: library.version, remote: remote) { identifiers, coordinate in
             Task {
                 async let timeline = library.timeline.subset(withIdentifiers: identifiers)
-                async let title = PlaceNames.find(coordinate)
-                selection = await Selection(identifiers: identifiers, timeline: timeline, title: title ?? "Lieu")
+                await places.load([coordinate])
+                selection = await Selection(
+                    identifiers: identifiers, timeline: timeline, title: places.name(at: coordinate) ?? "Lieu")
             }
         }
         .ignoresSafeArea()

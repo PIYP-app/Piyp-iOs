@@ -15,7 +15,9 @@ The app is written in Swift and has no external dependency. It follows the
 - **Collections**: albums, favourites, and photos sorted by kind (videos, selfies, screenshots...). Albums
   mix photos of the iPhone and of the server. The albums of the Photos app show up too, and can be copied.
 - **Trips**: photos taken over several days, more than 100 km from home. Home is where you take photos on the
-  most days of the year. This is worked out on the iPhone. Only the coordinates of a trip go to Apple, to name it.
+  most days of the year. This is worked out on the iPhone.
+- **Search**: things ("plage", "voiture"), cities, countries, months, years, kinds of photos, albums and named
+  people, alone or together ("plage Nice 2024"). Words are in French. The photos are analyzed on the iPhone.
 - **Trash**: a photo deleted from the server goes to the trash of Piyp, on that server. You can restore it,
   or delete it for good.
 - **Free space**: removes from the iPhone the photos whose copy on the server has been read back and compared.
@@ -141,6 +143,23 @@ downloads it, reads its real date and place, and makes its thumbnail. The thumbn
 this download only happens once. The app can also do it in advance, on request or while charging. Videos
 are read in parts.
 
+## How search works
+
+Nothing happens until you open the search for the first time. Then, while the app is open:
+
+- **Things**: the Vision framework of iOS looks at each thumbnail, on the iPhone, and gives it labels among 1303.
+  `PhotoVocabulary` holds the French words for each of them. On cellular, thumbnails that are not on the iPhone yet
+  wait for Wi-Fi, unless you allowed cellular data. A photo of the server without a thumbnail can only be found by
+  its date, its place or its album.
+- **Places**: Piyp looks for the nearest city in a list of 139,000 that it ships. No coordinate leaves the iPhone. Large
+  cities reach further than small ones. Close to a border or in a suburb, the answer may be the town next door.
+
+The labels stay on the iPhone, in `Analysis/findings.jsonl`. They are made again after a reinstall.
+
+The list, `Piyp/Places/cities.tsv`, comes from [GeoNames](https://www.geonames.org) through
+[i18n-cities](https://www.npmjs.com/package/i18n-cities), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+`Scripts/make-cities.mjs` turned it into a smaller format, with French names.
+
 ## Code
 
 | Folder | Role |
@@ -148,6 +167,8 @@ are read in parts.
 | `PiypCore` | Swift package without interface: WebDAV, index and thumbnails, naming, history. `swift test --package-path PiypCore` |
 | `Piyp/Library`, `Piyp/Viewer`, `Piyp/Places` | Library, viewer, map |
 | `Piyp/Collections` | Albums, favourites and media types |
+| `Piyp/Analysis` | The single pass that looks at every photo |
+| `Piyp/Search` | Search by words |
 | `Piyp/Remote` | Photos of the server: thumbnails, originals, streamed videos |
 | `Piyp/People` | People, and a trial that compares thumbnails with originals |
 | `Piyp/Backup` | Export of the originals, backup engine, background tasks, connection |

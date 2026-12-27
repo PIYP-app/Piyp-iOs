@@ -1,45 +1,54 @@
 import CoreLocation
-import MapKit
 import Observation
+import PiypCore
 
-/// Names of places, asked from Apple once and then kept. Only coordinates are sent, never a photo.
+/// Names of places, found on this iPhone in a list of cities. No coordinate leaves it.
 @MainActor
 @Observable
 final class PlaceNames {
-    private(set) var names: [String: String]
-    private let url: URL
-    private var last: Task<Void, Never>?
-
-    init(directory: URL) {
-        url = directory.appending(path: "places.json")
-        names = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
+    struct Place: Sendable {
+        /// The city and its country. Empty where nothing has a name.
+        let title: String
+        /// Everything that finds it in a search: city, region, country.
+        let words: [String]
     }
 
-    func name(at coordinate: CLLocationCoordinate2D) -> String? { names[Self.key(coordinate)] }
+    private(set) var places: [String: Place] = [:]
+    private let atlas = Atlas()
 
-    /// One at a time, because Apple refuses too many questions at once. A place that could not be
-    /// named is asked again the next time.
-    func load(_ coordinate: CLLocationCoordinate2D) async {
-        let previous = last
-        let task = Task {
-            await previous?.value
-            let key = Self.key(coordinate)
-            guard names[key] == nil, let name = await Self.find(coordinate) else { return }
-            names[key] = name
-            try? JSONEncoder().encode(names).write(to: url, options: .atomic)
-        }
-        last = task
-        await task.value
+    func place(at coordinate: CLLocationCoordinate2D) -> Place? { places[Self.key(coordinate)] }
+
+    func name(at coordinate: CLLocationCoordinate2D) -> String? {
+        place(at: coordinate).flatMap { $0.title.isEmpty ? nil : $0.title }
     }
 
-    static func find(_ coordinate: CLLocationCoordinate2D) async -> String? {
-        let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
-        let item = try? await MKReverseGeocodingRequest(location: location)?.mapItems.first
-        return item?.addressRepresentations?.cityWithContext ?? item?.name
+    func load(_ coordinates: [CLLocationCoordinate2D]) async {
+        let missing = Dictionary(coordinates.map { (Self.key($0), $0) }, uniquingKeysWith: { first, _ in first })
+            .filter { places[$0.key] == nil }
+        guard !missing.isEmpty else { return }
+        let found = await atlas.places(at: missing)
+        places.merge(found) { _, new in new }
     }
 
     /// About one kilometre.
-    private static func key(_ coordinate: CLLocationCoordinate2D) -> String {
+    nonisolated static func key(_ coordinate: CLLocationCoordinate2D) -> String {
         String(format: "%.2f,%.2f", coordinate.latitude, coordinate.longitude)
+    }
+
+    /// Reads the list of cities the first time a name is needed, off the main thread.
+    private actor Atlas {
+        private lazy var cities: CityAtlas? = Bundle.main.url(forResource: "cities", withExtension: "tsv")
+            .flatMap { try? Data(contentsOf: $0) }.map(CityAtlas.init)
+
+        func places(at coordinates: [String: CLLocationCoordinate2D]) -> [String: Place] {
+            coordinates.mapValues { coordinate in
+                guard let city = cities?.city(latitude: coordinate.latitude, longitude: coordinate.longitude) else {
+                    return Place(title: "", words: [])
+                }
+                // Monaco is both.
+                return Place(
+                    title: city.name == city.country ? city.name : "\(city.name), \(city.country)", words: city.words)
+            }
+        }
     }
 }

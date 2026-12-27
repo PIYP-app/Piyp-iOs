@@ -24,6 +24,8 @@ struct PiypApp: App {
                 .environment(model.collections)
                 .people(model.people)
                 .environment(model.places)
+                .environment(model.analysis)
+                .environment(model.search)
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
@@ -31,8 +33,10 @@ struct PiypApp: App {
                 model.remote.saveLocalState()
                 BackupScheduler.scheduleNightlyWork(settings: model.settings)
                 model.collections.finishSync()
+                model.search.stop()
                 finishUploads()
             case .active:
+                model.search.resume()
                 Task { await model.collections.sync() }
                 Task {
                     await model.remote.refresh()
@@ -64,7 +68,9 @@ final class AppModel {
     let collections: CollectionStore
     /// A `PeopleLibrary`, which only exists since iOS 27.
     let people: AnyObject?
-    let places = PlaceNames(directory: .applicationSupportDirectory)
+    let places = PlaceNames()
+    let analysis: PhotoAnalysis
+    let search: PhotoSearcher
 
     init() {
         let settings = settings
@@ -99,5 +105,9 @@ final class AppModel {
         #else
         people = nil
         #endif
+        analysis = PhotoAnalysis(
+            directory: .applicationSupportDirectory, remote: remote, allowsCellular: { settings.allowsCellular })
+        search = PhotoSearcher(
+            collections: collections, analysis: analysis, places: places, people: people, remote: remote)
     }
 }
