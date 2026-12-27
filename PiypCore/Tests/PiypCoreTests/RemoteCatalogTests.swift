@@ -87,6 +87,17 @@ import Testing
         #expect(await server.count("GET") == 0)
     }
 
+    @Test func withoutTheNetworkOnlyGivesWhatItHasRead() async throws {
+        try await RemoteCatalog.publish((0..<64).reversed().map { photo($0) }, to: store)
+        let catalog = try makeCatalog()
+        _ = try await catalog.sync()
+        _ = try await catalog.thumbnail(for: "photo-63")
+        await server.resetCounters()
+        #expect(try await catalog.thumbnail(for: "photo-40", usesNetwork: false) == thumbnail(40))
+        #expect(try await catalog.thumbnail(for: "photo-10", usesNetwork: false) == nil)
+        #expect(await server.count("GET") == 0)
+    }
+
     @Test func worksWithoutRangeSupport() async throws {
         await server.disableRanges()
         try await RemoteCatalog.publish((0..<40).reversed().map { photo($0) }, to: store)

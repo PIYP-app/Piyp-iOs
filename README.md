@@ -16,6 +16,8 @@ The app is written in Swift and has no external dependency. It follows the
   or delete it for good.
 - **Free space**: removes from the iPhone the photos whose copy on the server has been read back and compared.
 - **Places**: photos with a location, on a map.
+- **People** (iOS 27): the photos of the server by person, from their thumbnails. You can name people and merge
+  those that iOS took for two. Faces and names stay on the iPhone, so reinstalling the app starts again.
 - **With or without the photos of the iPhone**: the app works with the storage alone. It only asks for
   access to the photo library when you tap *Afficher les photos de cet iPhone*.
 - **Backup**: sends the originals (including RAW files, the video of Live Photos and the edited version) to
@@ -24,7 +26,7 @@ The app is written in Swift and has no external dependency. It follows the
 
 ## Run the app
 
-You need Xcode 26 or later, and an iPhone with iOS 26. The trial that groups faces needs Xcode 27 and iOS 27.
+You need Xcode 26 or later, and an iPhone with iOS 26. Grouping faces needs Xcode 27 and iOS 27.
 
 1. Open `Piyp.xcodeproj`.
 2. In *Signing & Capabilities*, choose your team.
@@ -126,7 +128,7 @@ are read in parts.
 | `PiypCore` | Swift package without interface: WebDAV, index and thumbnails, naming, history. `swift test --package-path PiypCore` |
 | `Piyp/Library`, `Piyp/Viewer`, `Piyp/Places` | Library, viewer, map |
 | `Piyp/Remote` | Photos of the server: thumbnails, originals, streamed videos |
-| `Piyp/People` | Trial: are the thumbnails enough to group photos by person? |
+| `Piyp/People` | People, and a trial that compares thumbnails with originals |
 | `Piyp/Backup` | Export of the originals, backup engine, background tasks, connection |
 
 To add another kind of storage, implement `RemoteStore`.

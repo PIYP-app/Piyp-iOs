@@ -21,6 +21,7 @@ struct PiypApp: App {
                 .environment(model.settings)
                 .environment(model.backup)
                 .environment(model.space)
+                .people(model.people)
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
@@ -56,6 +57,8 @@ final class AppModel {
     let remote: RemoteLibrary
     let backup: BackupEngine
     let space: SpaceSaver
+    /// A `PeopleLibrary`, which only exists since iOS 27.
+    let people: AnyObject?
 
     init() {
         let settings = settings
@@ -76,5 +79,16 @@ final class AppModel {
         space = SpaceSaver(
             backup: backup, remote: remote, allowsCellular: { settings.allowsCellular },
             makeStore: { settings.makeStore(allowsCellular: settings.allowsCellular) })
+        #if canImport(MediaIntelligence)
+        if #available(iOS 27, *) {
+            people = PeopleLibrary(
+                directory: .applicationSupportDirectory, remote: remote,
+                allowsCellular: { settings.allowsCellular })
+        } else {
+            people = nil
+        }
+        #else
+        people = nil
+        #endif
     }
 }
