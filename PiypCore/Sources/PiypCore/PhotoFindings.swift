@@ -3,15 +3,18 @@ import Foundation
 /// What the analysis found in a photo.
 public struct PhotoFindings: Codable, Sendable, Equatable {
     /// To increase when the analysis finds more than before: every photo is then analyzed again.
-    public static let currentVersion = 1
+    public static let currentVersion = 2
 
     public let version: Int
     /// Identifiers of the Vision framework, such as "beach".
     public let labels: [String]
+    /// Cats and dogs. Nil when they have not been looked for.
+    public let animals: [AnimalSighting]?
 
-    public init(labels: [String]) {
+    public init(labels: [String], animals: [AnimalSighting] = []) {
         version = Self.currentVersion
         self.labels = labels
+        self.animals = animals
     }
 
     public var isCurrent: Bool { version == Self.currentVersion }

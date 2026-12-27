@@ -4,7 +4,7 @@ name: Xcode 27
 on:
   workflow_dispatch:
   pull_request:
-    paths: [Piyp/People/**, Piyp/Search/**, .github/workflows/xcode-27.yml]
+    paths: [Piyp/People/**, Piyp/Search/**, Piyp/Animals/**, .github/workflows/xcode-27.yml]
 
 permissions:
   contents: read

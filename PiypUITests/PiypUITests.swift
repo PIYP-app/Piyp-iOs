@@ -74,6 +74,17 @@ final class PiypUITests: XCTestCase {
         capture("23-mot-inconnu")
     }
 
+    /// The sample photos hold no animal, so this only goes as far as saying so.
+    func testLooksForAnimals() {
+        app.tabBars.buttons["Collections"].tap()
+        let link = app.buttons["Animaux"]
+        scroll(to: link)
+        link.tap()
+        XCTAssertTrue(app.navigationBars["Animaux"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Aucun animal"].waitForExistence(timeout: 180))
+        capture("24-animaux")
+    }
+
     /// Makes an album, fills it, marks a favourite, then leaves everything as it was.
     func testMakesAnAlbum() {
         app.tabBars.buttons["Collections"].tap()

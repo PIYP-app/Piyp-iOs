@@ -26,6 +26,7 @@ struct PiypApp: App {
                 .environment(model.places)
                 .environment(model.analysis)
                 .environment(model.search)
+                .environment(model.animals)
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
@@ -71,6 +72,7 @@ final class AppModel {
     let places = PlaceNames(directory: .applicationSupportDirectory)
     let analysis: PhotoAnalysis
     let search: PhotoSearcher
+    let animals: AnimalLibrary
 
     init() {
         let settings = settings
@@ -107,7 +109,9 @@ final class AppModel {
         #endif
         analysis = PhotoAnalysis(
             directory: .applicationSupportDirectory, remote: remote, allowsCellular: { settings.allowsCellular })
+        animals = AnimalLibrary(directory: .applicationSupportDirectory, analysis: analysis, collections: collections)
         search = PhotoSearcher(
-            collections: collections, analysis: analysis, places: places, people: people, remote: remote)
+            collections: collections, analysis: analysis, places: places, people: people, remote: remote,
+            animals: animals)
     }
 }

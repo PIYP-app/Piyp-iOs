@@ -19,6 +19,7 @@ struct CollectionsView: View {
             List {
                 albumsSection
                 PeopleLink()
+                NavigationLink { AnimalsView() } label: { Label("Animaux", systemImage: "pawprint") }
                 phoneAlbumsSection
                 tripsSection
                 categoriesSection

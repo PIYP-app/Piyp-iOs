@@ -145,7 +145,7 @@ final class PhotoAnalysis {
             // iOS gives a confidence to each of its 1303 labels. This keeps those that are right most of the time.
             .filter { $0.hasMinimumRecall(0.01, forPrecision: 0.7) }
             .map(\.identifier)
-        return PhotoFindings(labels: labels)
+        return PhotoFindings(labels: labels, animals: try await AnimalFinder.animals(in: image))
     }
 
     private enum Picture {
@@ -156,6 +156,11 @@ final class PhotoAnalysis {
         case waiting
         /// To try again another time.
         case unavailable
+    }
+
+    /// The picture that was analyzed, if it is still at hand.
+    func picture(of item: PhotoItem) async -> CGImage? {
+        if case .found(let image) = try? await image(of: item) { image } else { nil }
     }
 
     private func image(of item: PhotoItem) async throws -> Picture {

@@ -244,7 +244,7 @@ final class FaceTrial {
                 else { return }
                 widths += found.map { $0.bounds.width * Double(image.width) }
                 for face in found where members[face.groupID] != nil {
-                    guard let cut = image.face(at: face.bounds) else { continue }
+                    guard let cut = image.square(around: face.bounds) else { continue }
                     count += 1
                     portraits[face.groupID, default: []].append(
                         Portrait(id: count, photoID: face.photoID, bounds: face.bounds, image: UIImage(cgImage: cut)))
