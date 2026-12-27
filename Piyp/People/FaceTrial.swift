@@ -218,7 +218,10 @@ final class FaceTrial {
         var faces: [GroupedFace] = []
         for try await (entityID, members) in analyzer.allFacesByEntityID {
             faces += members.map {
-                GroupedFace(photoID: $0.assetID.rawValue, bounds: $0.bounds, groupID: "\(entityID)")
+                // The documentation places the origin at the top left, but iOS 27 counts from the bottom.
+                var bounds = $0.bounds
+                bounds.origin.y = 1 - bounds.maxY
+                return GroupedFace(photoID: $0.assetID.rawValue, bounds: bounds, groupID: "\(entityID)")
             }
         }
         let elapsed = start.duration(to: .now)
