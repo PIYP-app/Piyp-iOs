@@ -68,7 +68,7 @@ final class AppModel {
     let collections: CollectionStore
     /// A `PeopleLibrary`, which only exists since iOS 27.
     let people: AnyObject?
-    let places = PlaceNames(directory: .applicationSupportDirectory)
+    let places = PlaceNames()
     let analysis: PhotoAnalysis
     let search: PhotoSearcher
 

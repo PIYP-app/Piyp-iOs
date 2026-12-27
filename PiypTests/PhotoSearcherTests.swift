@@ -21,17 +21,14 @@ struct PhotoSearcherTests {
     }
 
     @Test func findsPhotosByDatePlaceKindAndAlbum() async throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let nice = PlaceNames.key(CLLocationCoordinate2D(latitude: 43.7, longitude: 7.27))
-        try JSONEncoder()
-            .encode([nice: PlaceNames.Place(title: "Nice, France", words: ["Nice", "France"])])
-            .write(to: directory.appending(path: "places.json"))
+        let places = PlaceNames()
+        await places.load([CLLocationCoordinate2D(latitude: 43.7, longitude: 7.27)])
         let remote = RemoteLibrary(directory: directory, cacheDirectory: directory, makeStore: { nil })
         let collections = CollectionStore(directory: directory, makeStore: { nil })
         let searcher = PhotoSearcher(
             collections: collections,
             analysis: PhotoAnalysis(directory: directory, remote: remote, allowsCellular: { false }),
-            places: PlaceNames(directory: directory), people: nil, remote: remote)
+            places: places, people: nil, remote: remote)
 
         let photos = [
             try photo("c", "2024-08-20", kind: .video, latitude: 43.7), try photo("b", "2024-07-10", latitude: 43.7),
