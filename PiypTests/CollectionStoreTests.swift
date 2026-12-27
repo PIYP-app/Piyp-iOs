@@ -50,6 +50,32 @@ struct CollectionStoreTests {
         #expect(store.cover(of: .favorites)?.id == "c")
     }
 
+    @Test func findsTrips() async throws {
+        let store = makeStore(on: nil)
+        func photo(day: Int, latitude: Double) -> RemotePhoto {
+            RemotePhoto(
+                id: "\(day)", date: Date(timeIntervalSince1970: 1_780_000_000 + Double(day) * 86400), kind: .photo,
+                width: 400, height: 300, duration: 0, latitude: latitude, longitude: 2, files: [])
+        }
+        let home = [1, 2, 3, 4, 20, 21].map { photo(day: $0, latitude: 48) }
+        let away = [10, 11, 12].map { photo(day: $0, latitude: 43) }
+        await store.show(await timeline((home + away).sorted { $0.date! > $1.date! }))
+        let trip = try #require(store.index.trips.first)
+        #expect(store.index.trips.count == 1)
+        #expect(await identifiers(.trip(trip.id), in: store) == ["12", "11", "10"])
+        #expect(trip.coordinate.latitude == 43)
+    }
+
+    @Test func copiesTheAlbumsOfTheIPhone() async throws {
+        // Without the photos of the iPhone, there is no such album to find: this one is made up.
+        let store = makeStore(on: nil)
+        await store.show(await timeline([photo("b", second: 2), photo("a", second: 1)]))
+        store.copy([PhoneAlbum(id: "x", name: "Chats", positions: [0])])
+        store.copy([PhoneAlbum(id: "x", name: "Chats", positions: [0, 1])])
+        #expect(store.albums.map(\.name) == ["Chats"])
+        #expect(store.albums.map(\.positions) == [[0, 1]])
+    }
+
     @Test func survivesAReinstallation() async throws {
         let photos = [photo("b", second: 2), photo("a", second: 1)]
         let library = await timeline(photos)

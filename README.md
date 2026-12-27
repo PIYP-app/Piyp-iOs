@@ -13,7 +13,9 @@ The app is written in Swift and has no external dependency. It follows the
 - **Photos on the server**: the ones that are no longer on the iPhone stay in the library and on the map.
   Only their thumbnail is read. The original is downloaded when you open it.
 - **Collections**: albums, favourites, and photos sorted by kind (videos, selfies, screenshots...). Albums
-  mix photos of the iPhone and of the server.
+  mix photos of the iPhone and of the server. The albums of the Photos app show up too, and can be copied.
+- **Trips**: photos taken over several days, more than 100 km from home. Home is where you take photos on the
+  most days of the year. This is worked out on the iPhone. Only the coordinates of a trip go to Apple, to name it.
 - **Trash**: a photo deleted from the server goes to the trash of Piyp, on that server. You can restore it,
   or delete it for good.
 - **Free space**: removes from the iPhone the photos whose copy on the server has been read back and compared.

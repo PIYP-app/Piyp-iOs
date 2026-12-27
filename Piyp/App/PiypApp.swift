@@ -23,6 +23,7 @@ struct PiypApp: App {
                 .environment(model.space)
                 .environment(model.collections)
                 .people(model.people)
+                .environment(model.places)
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
@@ -63,6 +64,7 @@ final class AppModel {
     let collections: CollectionStore
     /// A `PeopleLibrary`, which only exists since iOS 27.
     let people: AnyObject?
+    let places = PlaceNames(directory: .applicationSupportDirectory)
 
     init() {
         let settings = settings

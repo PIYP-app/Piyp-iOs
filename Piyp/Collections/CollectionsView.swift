@@ -5,6 +5,7 @@ struct CollectionsView: View {
     private enum Route: Hashable {
         case photos(CollectionStore.Source)
         case albums
+        case trips
         case trash
     }
 
@@ -18,6 +19,8 @@ struct CollectionsView: View {
             List {
                 albumsSection
                 PeopleLink()
+                phoneAlbumsSection
+                tripsSection
                 categoriesSection
                 if settings.isConfigured {
                     Section("Utilitaires") {
@@ -25,11 +28,13 @@ struct CollectionsView: View {
                     }
                 }
             }
+            .task { await collections.refreshPhoneAlbums() }
             .navigationTitle("Collections")
             .navigationDestination(for: Route.self) { route in
                 switch route {
                 case .photos(let source): CollectionDetailView(source: source)
                 case .albums: AlbumsView { path.append(.photos(.album($0))) }
+                case .trips: TripsView { path.append(.photos(.trip($0.id))) }
                 case .trash: TrashView()
                 }
             }
@@ -50,7 +55,7 @@ struct CollectionsView: View {
                         card(.album(album.id), title: album.name, symbol: "photo.on.rectangle")
                     }
                     Button { isNaming = true } label: {
-                        CollectionCard(title: "Nouvel album", count: nil, item: nil, symbol: "plus")
+                        CollectionCard(title: "Nouvel album", item: nil, symbol: "plus")
                     }
                     .buttonStyle(.plain)
                 }
@@ -80,10 +85,59 @@ struct CollectionsView: View {
     private func card(_ source: CollectionStore.Source, title: String, symbol: String) -> some View {
         Button { path.append(.photos(source)) } label: {
             CollectionCard(
-                title: title, count: collections.positions(of: source).count, item: collections.cover(of: source),
+                title: title, subtitle: collections.positions(of: source).count.formatted(), item: collections.cover(of: source),
                 symbol: symbol)
         }
         .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var phoneAlbumsSection: some View {
+        let albums = collections.phoneAlbums
+        if !albums.isEmpty {
+            Section {
+                ForEach(albums) { album in
+                    NavigationLink(value: Route.photos(.phoneAlbum(album.id))) {
+                        LabeledContent(album.name, value: album.positions.count.formatted())
+                    }
+                }
+                Button("Copier dans Piyp", systemImage: "square.on.square") { collections.copy(albums) }
+            } header: {
+                Text("Albums de l'app Photos")
+            } footer: {
+                Text(
+                    """
+                    iOS retire de ces albums les photos que tu effaces de l'iPhone. Une fois copiés dans Piyp, ils \
+                    gardent aussi celles qui sont sur ton stockage. Aucune photo n'est envoyée.
+                    """)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var tripsSection: some View {
+        let trips = collections.index.trips
+        if !trips.isEmpty {
+            Section("Voyages") {
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .top, spacing: 12) {
+                        ForEach(trips.prefix(10)) { trip in
+                            Button { path.append(.photos(.trip(trip.id))) } label: { TripCard(trip: trip) }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("trip")
+                        }
+                    }
+                    .frame(height: 270)
+                }
+                .scrollIndicators(.hidden)
+                .scrollClipDisabled()
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+                NavigationLink(value: Route.trips) {
+                    LabeledContent("Tous les voyages", value: trips.count.formatted())
+                }
+            }
+        }
     }
 
     @ViewBuilder
@@ -107,7 +161,7 @@ struct CollectionsView: View {
 
 struct CollectionCard: View {
     let title: String
-    let count: Int?
+    var subtitle: String?
     let item: PhotoItem?
     let symbol: String
     var side: CGFloat? = 140
@@ -116,8 +170,8 @@ struct CollectionCard: View {
         VStack(alignment: .leading, spacing: 2) {
             CoverImage(item: item, symbol: symbol)
             Text(title).font(.subheadline).lineLimit(1).padding(.top, 4)
-            if let count {
-                Text(count.formatted()).font(.footnote).foregroundStyle(.secondary)
+            if let subtitle {
+                Text(subtitle).lineLimit(1).font(.footnote).foregroundStyle(.secondary)
             }
         }
         .frame(width: side)
@@ -137,7 +191,7 @@ struct AlbumsView: View {
                 ForEach(collections.albums) { album in
                     Button { onOpen(album.id) } label: {
                         CollectionCard(
-                            title: album.name, count: album.positions.count, item: collections.cover(of: .album(album.id)),
+                            title: album.name, subtitle: album.positions.count.formatted(), item: collections.cover(of: .album(album.id)),
                             symbol: "photo.on.rectangle", side: nil)
                     }
                     .buttonStyle(.plain)

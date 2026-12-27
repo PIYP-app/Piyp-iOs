@@ -104,6 +104,8 @@ final class PiypUITests: XCTestCase {
         let favorites = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Favoris")).firstMatch
         XCTAssertTrue(favorites.waitForExistence(timeout: 15))
         capture("20-collections")
+        let trip = app.buttons["trip"].firstMatch
+        XCTAssertTrue(trip.waitForExistence(timeout: 15))
         favorites.tap()
         XCTAssertTrue(app.navigationBars["Favoris"].waitForExistence(timeout: 15))
         photos.firstMatch.tap()
