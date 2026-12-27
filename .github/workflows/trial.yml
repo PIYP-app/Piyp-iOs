@@ -10,29 +10,36 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [xcode-27, macos-26-intel]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+        set: [cats, dogs, coco]
+    runs-on: xcode-27
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - run: |
+          swiftc -O Scripts/trial/measure-animals.swift -o measure &
           mkdir -p data && cd data
-          curl -sSL --fail --retry 3 -o cats.zip https://www.kaggle.com/api/v1/datasets/download/timost1234/cat-individuals || echo no cats
-          ls -l; unzip -q cats.zip -d cats || true
-          curl -sSL https://zenodo.org/api/records/12578449 | jq -r '.files[]|[.key,.size,.links.self]|@tsv' | tee dogs.tsv
-          url=$(grep -i large dogs.tsv | head -1 | cut -f3); [ -n "$url" ] || url=$(head -1 dogs.tsv | cut -f3)
-          curl -sSL --fail --retry 3 -o dogs.zip "$url" && (unzip -q dogs.zip -d dogs || true)
-          curl -sSL --fail --retry 3 -o v.zip http://images.cocodataset.org/zips/val2017.zip && unzip -q v.zip
-          curl -sSL --fail --retry 3 -o a.zip http://images.cocodataset.org/annotations/annotations_trainval2017.zip && unzip -q a.zip annotations/instances_val2017.json
-          find . -maxdepth 4 -type d | head -20
+          case ${{ matrix.set }} in
+          cats)
+            curl -sIL https://www.kaggle.com/api/v1/datasets/download/timost1234/cat-individuals | grep -i 'http/\|length'
+            curl -sSL --fail --max-time 900 -w '%{size_download} %{time_total}\n' -o x.zip https://www.kaggle.com/api/v1/datasets/download/timost1234/cat-individuals
+            unzip -q x.zip -d cats ;;
+          dogs)
+            curl -sSL https://zenodo.org/api/records/12578449 | jq -r '.files[]|[.key,.size,.links.self]|@tsv' | tee dogs.tsv
+            url=$(grep -i large dogs.tsv | head -1 | cut -f3); [ -n "$url" ] || url=$(head -1 dogs.tsv | cut -f3)
+            curl -sSL --fail --max-time 900 -w '%{size_download} %{time_total}\n' -o x.zip "$url"
+            unzip -q x.zip -d dogs ;;
+          coco)
+            curl -sSL --fail -o a.zip http://images.cocodataset.org/annotations/annotations_trainval2017.zip
+            unzip -q a.zip annotations/instances_val2017.json ;;
+          esac
+          find . -maxdepth 4 | head -20
+          cd ..; python3 Scripts/trial/list-pictures.py data
+          if [ ${{ matrix.set }} = coco ]; then
+            mkdir -p data/val2017
+            cut -f3 list.tsv | xargs -n1 basename | xargs -P 16 -I{} curl -sS --retry 3 -o data/val2017/{} http://images.cocodataset.org/val2017/{}
+          fi
+          wait
+      - run: ./measure 400 list.tsv rows.jsonl
       - run: |
-          python3 Scripts/trial/list-pictures.py data
-          swiftc -O -parse-as-library Scripts/trial/measure-animals.swift -o measure 2>/dev/null || swiftc -O Scripts/trial/measure-animals.swift -o measure
-          ./measure 400 list.tsv rows.jsonl
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: rows-${{ matrix.runner }}
-          path: |
-            rows.jsonl
-            truth.json
+          python3 Scripts/trial/pack.py
+          echo BEGINPACK; base64 -b 4000 -i pack.gz; echo ENDPACK
