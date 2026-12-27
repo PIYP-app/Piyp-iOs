@@ -366,7 +366,8 @@ final class BackupEngine: BackgroundWork {
             kind: asset.mediaType == .video
                 ? .video : asset.mediaSubtypes.contains(.photoLive) ? .livePhoto : .photo,
             width: asset.pixelWidth, height: asset.pixelHeight, duration: asset.duration,
-            latitude: coordinate?.latitude, longitude: coordinate?.longitude, files: files)
+            latitude: coordinate?.latitude, longitude: coordinate?.longitude, files: files,
+            traits: asset.traits)
         return RemoteCatalog.NewPhoto(photo: photo, thumbnail: await AssetExporter.thumbnail(of: asset))
     }
 

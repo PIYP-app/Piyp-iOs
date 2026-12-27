@@ -56,6 +56,75 @@ final class PiypUITests: XCTestCase {
         capture("4-lieux")
     }
 
+    /// Makes an album, fills it, marks a favourite, then leaves everything as it was.
+    func testMakesAnAlbum() {
+        app.tabBars.buttons["Collections"].tap()
+        let new = app.buttons["Nouvel album"].firstMatch
+        XCTAssertTrue(new.waitForExistence(timeout: 30))
+        new.tap()
+        let alert = app.alerts["Nouvel album"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 15))
+        alert.textFields.firstMatch.tap()
+        alert.textFields.firstMatch.typeText("Vacances")
+        alert.buttons["Créer"].tap()
+        XCTAssertTrue(app.navigationBars["Vacances"].waitForExistence(timeout: 15))
+
+        app.buttons["Ajouter des photos"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Sélectionne des photos"].waitForExistence(timeout: 15))
+        let photos = app.cells.matching(identifier: "photo")
+        XCTAssertTrue(photos.firstMatch.waitForExistence(timeout: 30))
+        photos.element(boundBy: 0).tap()
+        photos.element(boundBy: 1).tap()
+        let picker = app.navigationBars["2 sélectionnées"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 15))
+        capture("17-choisir-des-photos")
+        picker.buttons["Ajouter"].tap()
+        XCTAssertTrue(picker.waitForNonExistence(timeout: 15))
+        XCTAssertTrue(photos.firstMatch.waitForExistence(timeout: 15))
+        XCTAssertEqual(photos.count, 2)
+        capture("18-album")
+
+        photos.firstMatch.tap()
+        let favorite = app.buttons["Ajouter aux favoris"], undo = app.buttons["Retirer des favoris"]
+        XCTAssertTrue(favorite.waitForExistence(timeout: 15))
+        favorite.tap()
+        XCTAssertTrue(undo.waitForExistence(timeout: 15))
+        app.buttons["Ajouter à un album"].tap()
+        let sheet = app.navigationBars["Ajouter à un album"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 15))
+        capture("19-ajouter-a-un-album")
+        sheet.buttons["Terminé"].tap()
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 15))
+        app.navigationBars.buttons.firstMatch.tap()
+
+        let album = app.navigationBars["Vacances"]
+        XCTAssertTrue(album.waitForExistence(timeout: 15))
+        XCTAssertTrue(favorite.waitForNonExistence(timeout: 15))
+        album.buttons.firstMatch.tap()
+        let favorites = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Favoris")).firstMatch
+        XCTAssertTrue(favorites.waitForExistence(timeout: 15))
+        capture("20-collections")
+        favorites.tap()
+        XCTAssertTrue(app.navigationBars["Favoris"].waitForExistence(timeout: 15))
+        photos.firstMatch.tap()
+        XCTAssertTrue(undo.waitForExistence(timeout: 15))
+        undo.tap()
+        XCTAssertTrue(favorite.waitForExistence(timeout: 15))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(favorite.waitForNonExistence(timeout: 15))
+        app.navigationBars["Favoris"].buttons.firstMatch.tap()
+
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Vacances")).firstMatch.tap()
+        XCTAssertTrue(album.waitForExistence(timeout: 15))
+        app.buttons["Options de l'album"].tap()
+        app.buttons["Supprimer l'album"].firstMatch.tap()
+        let confirmation = app.alerts.buttons["Supprimer l'album"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 15))
+        confirmation.tap()
+        XCTAssertTrue(app.navigationBars["Collections"].waitForExistence(timeout: 15))
+        XCTAssertFalse(favorites.exists)
+    }
+
     /// From the first connection to moving the working folder, on a server that holds two photos. One
     /// of them is not on the iPhone: it goes to the trash and back.
     func testConnectsToAServer() throws {

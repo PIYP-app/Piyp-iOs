@@ -45,6 +45,15 @@ public struct RemotePath: Codable, Sendable, Hashable {
         base == .backup && components.count > 1 && components[0] == RemoteTrash.folderName
             && !components.contains { ["", ".", ".."].contains($0) }
     }
+
+    /// One of the files that describe the albums, see `RemoteCollections`.
+    var isCollectionFile: Bool {
+        base == .backup && components.count == 2 && components[0] == RemoteCollections.folderName
+            && name.hasSuffix(".json") && !name.contains("/")
+    }
+
+    /// Whether Piyp may delete it. Everything else, photos first of all, can only be moved to the trash.
+    public var isRemovable: Bool { isInTrash || isCollectionFile }
 }
 
 public struct RemoteEntry: Sendable, Hashable {
@@ -101,8 +110,8 @@ public protocol RemoteStore: Sendable {
     /// another file. Calling it again after a move that worked does nothing.
     func move(_ source: RemotePath, to destination: RemotePath) async throws
 
-    /// Deletes a file or a folder of the trash, and refuses any other path. Succeeds when there is
-    /// nothing left to delete.
+    /// Deletes what `RemotePath.isRemovable` allows, and refuses any other path. Succeeds when there
+    /// is nothing left to delete.
     func remove(_ path: RemotePath) async throws
 
     /// Downloads a file to disk. `destination` must not exist yet.

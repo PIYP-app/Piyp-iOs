@@ -10,7 +10,7 @@ import UIKit
 @testable import Piyp
 
 /// A server in memory, which checks each photo against the hash in its name.
-private actor MemoryStore: RemoteStore {
+actor MemoryStore: RemoteStore {
     nonisolated let destinationID = "test-\(UUID().uuidString)"
     nonisolated let backupFolder = ["Piyp"]
     /// By path from the top of the server.
@@ -49,7 +49,7 @@ private actor MemoryStore: RemoteStore {
         guard files[path] == nil else { return .alreadyPresent }
         let data = try Data(contentsOf: file.localURL)
         let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        if file.folder != ["_index"], !file.name.contains(hash.prefix(12)) { isIntact = false }
+        if file.folder.first?.hasPrefix("_") != true, !file.name.contains(hash.prefix(12)) { isIntact = false }
         if Int64(data.count) != file.size { isIntact = false }
         files[path] = data
         progress(file.size)
@@ -90,7 +90,7 @@ private actor MemoryStore: RemoteStore {
     }
 
     func remove(_ path: RemotePath) throws {
-        guard path.isInTrash else { throw RemoteStoreError.accessDenied }
+        guard path.isRemovable else { throw RemoteStoreError.accessDenied }
         files = files.filter { $0.key != key(path) && !$0.key.hasPrefix(key(path) + "/") }
     }
 

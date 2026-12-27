@@ -21,6 +21,7 @@ struct PiypApp: App {
                 .environment(model.settings)
                 .environment(model.backup)
                 .environment(model.space)
+                .environment(model.collections)
                 .people(model.people)
         }
         .onChange(of: scenePhase) { _, phase in
@@ -28,8 +29,10 @@ struct PiypApp: App {
             case .background:
                 model.remote.saveLocalState()
                 BackupScheduler.scheduleNightlyWork(settings: model.settings)
+                model.collections.finishSync()
                 finishUploads()
             case .active:
+                Task { await model.collections.sync() }
                 Task {
                     await model.remote.refresh()
                     if model.settings.backsUpWhenOpened { model.backup.startByItself() }
@@ -57,6 +60,7 @@ final class AppModel {
     let remote: RemoteLibrary
     let backup: BackupEngine
     let space: SpaceSaver
+    let collections: CollectionStore
     /// A `PeopleLibrary`, which only exists since iOS 27.
     let people: AnyObject?
 
@@ -76,6 +80,9 @@ final class AppModel {
             onSuccess: { BackupReminder.reset(settings: settings) },
             makeStore: { settings.makeStore(allowsCellular: settings.allowsCellular) })
         remote.backup = backup
+        // A few kilobytes, which are worth sending on any network.
+        collections = CollectionStore(
+            directory: .applicationSupportDirectory, makeStore: { settings.makeStore(allowsCellular: true) })
         space = SpaceSaver(
             backup: backup, remote: remote, allowsCellular: { settings.allowsCellular },
             makeStore: { settings.makeStore(allowsCellular: settings.allowsCellular) })

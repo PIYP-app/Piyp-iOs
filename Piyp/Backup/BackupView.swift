@@ -210,7 +210,6 @@ struct BackupView: View {
         #if canImport(MediaIntelligence)
         if #available(iOS 27, *) {
             Section {
-                PeopleLink()
                 NavigationLink("Essai : regrouper les visages") { FaceTrialView(remote: remote, settings: settings) }
             }
         }
