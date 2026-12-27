@@ -7,6 +7,7 @@
 		<string>app.piyp.ios.backup.nightly</string>
 		<string>app.piyp.ios.backup.manual</string>
 		<string>app.piyp.ios.thumbnails.manual</string>
+		<string>app.piyp.ios.verification.manual</string>
 	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>

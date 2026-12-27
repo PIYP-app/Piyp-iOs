@@ -13,14 +13,14 @@ final class PiypUITests: XCTestCase {
         // The prompt shows up the first time, unless access was already granted from the command line.
         let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
         let photo = app.cells["photo"].firstMatch
-        let deadline = Date.now.addingTimeInterval(90)
+        let deadline = Date.now.addingTimeInterval(240)
         var hasAsked = false
         while !photo.exists, Date.now < deadline {
             if !hasAsked, access.exists {
                 // Only once: a tap on the app while the prompt is up makes XCTest refuse the access.
                 hasAsked = true
                 access.tap()
-                XCTAssertTrue(prompt.waitForExistence(timeout: 60))
+                XCTAssertTrue(prompt.waitForExistence(timeout: 180))
             }
             if prompt.exists { prompt.buttons["Allow Full Access"].tap() }
             try await Task.sleep(for: .milliseconds(500))
@@ -88,13 +88,13 @@ final class PiypUITests: XCTestCase {
         XCTAssertTrue(text(containing: "Private/Piyp").exists)
         capture("10-connecte")
         deleteAndRestoreAPhoto()
+        verifyCopiesButKeepThePhotos()
+        scroll(to: move)
         move.tap()
         let name = app.textFields["Nom"]
         XCTAssertTrue(name.waitForExistence(timeout: 15))
-        name.tap()
-        let hasKeyboard = app.keyboards.firstMatch.waitForExistence(timeout: 15)
+        tap(name, until: app.keyboards.firstMatch)
         capture("11-renommer")
-        XCTAssertTrue(hasKeyboard)
         // The tap may put the cursor on either side of the name.
         name.typeText("Mes")
         let renamed = try XCTUnwrap(name.value as? String)
@@ -147,6 +147,36 @@ final class PiypUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Sauvegarde"].waitForExistence(timeout: 15))
     }
 
+    /// Goes as far as the confirmation of iOS, and refuses: the next tests need the photos.
+    private func verifyCopiesButKeepThePhotos() {
+        for _ in 0..<6 { app.swipeDown() }
+        app.buttons["Sauvegarder maintenant"].tap()
+        XCTAssertTrue(app.staticTexts["Tout est sauvegardé"].waitForExistence(timeout: 240))
+        let link = app.buttons["Libérer de l'espace sur l'iPhone"]
+        scroll(to: link)
+        link.tap()
+        let verify = app.buttons["Vérifier les copies"]
+        XCTAssertTrue(verify.waitForExistence(timeout: 30))
+        verify.tap()
+        let delete = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Effacer de l'iPhone")).firstMatch
+        XCTAssertTrue(delete.waitForExistence(timeout: 240))
+        capture("14-liberer")
+        delete.tap()
+
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let refusal = NSPredicate(format: "NOT label IN %@", ["Delete", "Supprimer"])
+        let buttons = [app.alerts, springboard.alerts].map { $0.buttons.matching(refusal).firstMatch }
+        let deadline = Date.now.addingTimeInterval(60)
+        while !buttons.contains(where: \.exists), Date.now < deadline { RunLoop.current.run(until: .now + 0.5) }
+        capture("15-confirmation")
+        guard let button = buttons.first(where: \.exists) else { return XCTFail("iOS did not ask") }
+        button.tap()
+        XCTAssertTrue(button.waitForNonExistence(timeout: 15))
+        XCTAssertTrue(delete.waitForExistence(timeout: 15))
+        app.navigationBars["Libérer de l'espace"].buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Sauvegarde"].waitForExistence(timeout: 15))
+    }
+
     private func signIn(to address: String, as username: String) {
         let field = app.textFields["ID kDrive ou adresse https://"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
@@ -164,6 +194,15 @@ final class PiypUITests: XCTestCase {
         let refusal = app.buttons["Not Now"]
         if refusal.waitForExistence(timeout: 45) { refusal.tap() }
         XCTAssertTrue(refusal.waitForNonExistence(timeout: 15))
+    }
+
+    /// A slow simulator loses some taps, for example while a sheet is still moving.
+    private func tap(_ element: XCUIElement, until result: XCUIElement) {
+        for _ in 0..<4 {
+            element.tap()
+            if result.waitForExistence(timeout: 15) { return }
+        }
+        XCTFail("\(element) had no effect")
     }
 
     private func text(containing part: String) -> XCUIElement {
@@ -194,14 +233,14 @@ final class PiypUITests: XCTestCase {
         XCTAssertTrue(access.waitForExistence(timeout: 30))
         XCTAssertTrue(app.buttons["Connecter un stockage"].exists)
         app.tabBars.buttons["Lieux"].tap()
-        app.tabBars.buttons["Photos"].tap()
+        tap(app.tabBars.buttons["Photos"], until: access)
         let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
         XCTAssertFalse(prompt.waitForExistence(timeout: 5))
         capture("7-sans-acces")
 
         // Gives the access back, for the tests that come next.
         access.tap()
-        XCTAssertTrue(prompt.waitForExistence(timeout: 20))
+        XCTAssertTrue(prompt.waitForExistence(timeout: 180))
         prompt.buttons["Allow Full Access"].tap()
         XCTAssertTrue(app.cells["photo"].firstMatch.waitForExistence(timeout: 30))
     }

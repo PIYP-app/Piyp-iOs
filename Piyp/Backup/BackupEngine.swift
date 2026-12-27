@@ -292,7 +292,8 @@ final class BackupEngine: BackgroundWork {
 
     private nonisolated static let exportFolder = URL.temporaryDirectory.appending(path: "Backup")
 
-    private nonisolated static func stopsBackup(_ error: any Error) -> Bool {
+    /// Whether the next photo would fail the same way.
+    nonisolated static func stopsBackup(_ error: any Error) -> Bool {
         if error is CancellationError { return true }
         if let error = error as? RemoteStoreError { return error.stopsBackup }
         guard let error = error as? URLError else { return false }
