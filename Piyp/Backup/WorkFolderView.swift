@@ -122,6 +122,9 @@ struct MoveFolderView: View {
 
     private func move(_ store: WebDAVStore) async throws {
         if workFolder.path != settings.workFolder {
+            // It may have started by itself since this screen was opened.
+            engine.stop()
+            await engine.waitUntilFinished()
             let moved = try await store.moving(to: workFolder.path)
             settings.moveWorkFolder(to: workFolder.path)
             // Losing the history would only cost a new comparison.

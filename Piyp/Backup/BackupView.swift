@@ -25,10 +25,10 @@ struct BackupView: View {
                     } else {
                         accessSection
                     }
+                    if library.access == .granted { automaticSection }
                     existingPhotosSection
                     Section("Options") {
                         if library.access == .granted {
-                            Toggle("Sauvegarder pendant la charge", isOn: $settings.isNightlyBackupEnabled)
                             Toggle("Inclure les vidéos", isOn: $settings.includesVideos)
                         }
                         Toggle("Utiliser les données cellulaires", isOn: $settings.allowsCellular)
@@ -72,7 +72,16 @@ struct BackupView: View {
         Section {
             switch engine.status {
             case .idle:
-                Text(savedSummary)
+                VStack(alignment: .leading) {
+                    Text(savedSummary)
+                    if let date = engine.lastRun?.completed {
+                        Text("Dernière sauvegarde complète : \(Self.format(date))")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                if let problem = engine.lastRun?.problem {
+                    Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
             case .preparing:
                 HStack {
                     Text("Comparaison avec la photothèque…")
@@ -83,11 +92,17 @@ struct BackupView: View {
                 ProgressView(value: engine.progress) {
                     Text("\(engine.completedCount) sur \(engine.pendingCount)").monospacedDigit()
                 }
+            case .waitingForNetwork:
+                HStack {
+                    Text("Connexion perdue. La sauvegarde reprendra dès son retour.")
+                    Spacer()
+                    ProgressView()
+                }
             case .finished(let date):
                 Label {
                     VStack(alignment: .leading) {
                         Text(engine.failures.isEmpty ? "Tout est sauvegardé" : "Sauvegarde incomplète")
-                        Text("\(savedSummary), \(date.formatted(date: .omitted, time: .shortened))")
+                        Text("\(savedSummary), \(Self.format(date))")
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                 } icon: {
@@ -99,12 +114,37 @@ struct BackupView: View {
             }
 
             if engine.isRunning {
-                Button("Arrêter", role: .cancel) { engine.stop() }
+                Button("Arrêter", role: .cancel) { engine.pause() }
             } else {
                 Button("Sauvegarder maintenant") { BackupScheduler.startBackup(engine) }
             }
         } footer: {
             Text("La sauvegarde copie tes originaux. Elle ne supprime jamais rien, ni sur l'iPhone ni sur le serveur.")
+        }
+    }
+
+    private static func format(_ date: Date) -> String {
+        date.formatted(date: .abbreviated, time: .shortened)
+    }
+
+    private var automaticSection: some View {
+        @Bindable var settings = settings
+        return Section {
+            Toggle("Pendant la charge", isOn: $settings.isNightlyBackupEnabled)
+            Toggle("À l'ouverture de Piyp", isOn: $settings.isBackupWhenOpenedEnabled)
+        } header: {
+            Text("Sauvegarde automatique")
+        } footer: {
+            Text(
+                """
+                Tant que ces options sont éteintes, rien n'est sauvegardé sans que tu le demandes. Pendant la \
+                charge, iOS choisit le moment, souvent la nuit. Si rien n'aboutit pendant 7 jours, Piyp t'envoie une notification.
+                """)
+        }
+        .onChange(of: settings.isAutomaticBackupEnabled) { _, isEnabled in
+            BackupReminder.reset(settings: settings)
+            BackupScheduler.scheduleNightlyWork(settings: settings)
+            if isEnabled { Task { await BackupReminder.askForPermission() } }
         }
     }
 
@@ -200,6 +240,7 @@ struct BackupView: View {
                 ) {
                     Button("Déconnecter", role: .destructive) {
                         settings.disconnect()
+                        BackupReminder.reset(settings: settings)
                         Task {
                             await engine.loadHistory()
                             await remote.refresh()

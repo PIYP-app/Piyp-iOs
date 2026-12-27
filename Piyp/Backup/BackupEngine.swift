@@ -16,6 +16,7 @@ final class BackupEngine: BackgroundWork {
         case idle
         case preparing
         case running
+        case waitingForNetwork
         case finished(Date)
         case stopped(message: String)
     }
@@ -48,6 +49,11 @@ final class BackupEngine: BackgroundWork {
 
     private static let parallelUploads = 3
     private static let maximumConsecutiveFailures = 10
+    private static let maximumNetworkLosses = 10
+    /// What is sent but not listed yet has to be exported again if the app is killed.
+    private static let listingInterval: TimeInterval = 5 * 60
+    /// Between two backups that start by themselves.
+    private static let automaticInterval: TimeInterval = 5 * 60
 
     private(set) var status = Status.idle
     /// Modification date of each saved asset when it was last sent, by asset identifier.
@@ -57,30 +63,47 @@ final class BackupEngine: BackgroundWork {
     private(set) var pendingCount = 0
     private(set) var completedCount = 0
     private(set) var failures: [Failure] = []
+    /// How the last backups ended, also before the app was last closed.
+    private(set) var lastRun: BackupLedger.LastRun?
 
     private let ledgerURL: URL
     private let options: @MainActor () -> Options
     private let existingFiles: @MainActor () async throws -> [Int64: [RemotePath]]
+    private let waitForNetwork: @MainActor (_ allowsCellular: Bool) async throws -> Bool
+    private let onSuccess: @MainActor () -> Void
     private let makeStore: @MainActor () -> (any RemoteStore)?
     private var ledger: BackupLedger?
     private var run: Task<Void, Never>?
     /// Sent, but not listed yet in the index of the server.
     private var unlisted: [Upload] = []
     private var uploadFractions: [String: Double] = [:]
+    private var lastListing = Date.distantPast
+    private var lastEnd = Date.distantPast
+    private var startedByItself = false
+    private var wasPaused = false
 
     init(
         ledgerURL: URL, options: @escaping @MainActor () -> Options,
         existingFiles: @escaping @MainActor () async throws -> [Int64: [RemotePath]] = { [:] },
+        waitForNetwork: @escaping @MainActor (_ allowsCellular: Bool) async throws -> Bool = {
+            try await NetworkStatus.waitUntilUsable(allowsCellular: $0)
+        },
+        onSuccess: @escaping @MainActor () -> Void = {},
         makeStore: @escaping @MainActor () -> (any RemoteStore)?
     ) {
         self.ledgerURL = ledgerURL
         self.options = options
         self.makeStore = makeStore
         self.existingFiles = existingFiles
+        self.waitForNetwork = waitForNetwork
+        self.onSuccess = onSuccess
         NetworkStatus.start()
     }
 
     var isRunning: Bool { run != nil }
+
+    /// Whether the current backup started because the app was opened, and not on request.
+    var isRunningByItself: Bool { isRunning && startedByItself }
 
     var isSuccessful: Bool {
         if case .finished = status { failures.isEmpty } else { false }
@@ -97,10 +120,13 @@ final class BackupEngine: BackgroundWork {
         guard !isRunning else { return }
         guard let store = makeStore() else {
             backedUp = [:]
+            lastRun = nil
             return
         }
         do {
-            backedUp = try await openLedger().backedUp(destination: store.destinationID)
+            let ledger = try openLedger()
+            backedUp = try await ledger.backedUp(destination: store.destinationID)
+            lastRun = try await ledger.lastRun(destination: store.destinationID)
         } catch {
             status = .stopped(message: error.localizedDescription)
         }
@@ -122,23 +148,54 @@ final class BackupEngine: BackgroundWork {
         }
     }
 
-    func start() {
+    func start() { start(byItself: false) }
+
+    /// To call when the app opens, if the person has turned that on.
+    func startByItself() {
+        guard !wasPaused, lastEnd.timeIntervalSinceNow < -Self.automaticInterval else { return }
+        start(byItself: true)
+    }
+
+    private func start(byItself: Bool) {
         guard run == nil else { return }
+        startedByItself = byItself
+        wasPaused = false
         status = .preparing
         failures = []
         (libraryCount, pendingCount, completedCount) = (0, 0, 0)
         run = Task {
             do {
-                try await backUp()
+                try await backUpDespiteNetworkLosses()
                 status = .finished(.now)
-            } catch where error is CancellationError || (error as? URLError)?.code == .cancelled {
+                await record(problem: failures.isEmpty ? nil : "\(failures.count) en échec à la dernière sauvegarde.")
+            } catch where Self.isCancellation(error) || (byItself && Self.isNetworkLoss(error)) {
                 status = .idle
+                let remaining = pendingCount - completedCount
+                if remaining > 0 { await record(problem: "Sauvegarde interrompue. Reste à sauvegarder : \(remaining.formatted()).") }
             } catch {
                 status = .stopped(message: error.localizedDescription)
+                await record(problem: error.localizedDescription)
             }
             uploadFractions = [:]
+            lastEnd = .now
             run = nil
+            if isSuccessful { onSuccess() }
         }
+    }
+
+    /// Stops on request. The backup then no longer starts by itself until the app is launched again.
+    func pause() {
+        wasPaused = true
+        stop()
+    }
+
+    /// Runs `work` while no backup is, then goes on with the one that had started by itself.
+    func interrupted<Value>(by work: () async throws -> Value) async rethrows -> Value {
+        guard isRunningByItself else { return try await work() }
+        stop()
+        await waitUntilFinished()
+        defer { start(byItself: true) }
+        return try await work()
     }
 
     func stop() {
@@ -160,6 +217,32 @@ final class BackupEngine: BackgroundWork {
         return ledger
     }
 
+    private func record(problem: String?) async {
+        guard let store = makeStore(), let ledger = try? openLedger() else { return }
+        // Only informative: the backup itself has already ended.
+        try? await ledger.recordRun(at: .now, problem: problem, destination: store.destinationID)
+        lastRun = try? await ledger.lastRun(destination: store.destinationID)
+    }
+
+    /// Wi-Fi often drops for a moment at night. Waits for it once the backup has begun, and compares
+    /// again: only what is missing is sent.
+    private func backUpDespiteNetworkLosses() async throws {
+        var losses = 0
+        var hasBegun = false
+        while true {
+            do {
+                return try await backUp()
+            } catch where Self.isNetworkLoss(error) {
+                hasBegun = hasBegun || status == .running
+                losses += 1
+                guard hasBegun, losses <= Self.maximumNetworkLosses else { throw error }
+                uploadFractions = [:]
+                status = .waitingForNetwork
+                guard try await waitForNetwork(options().allowsCellular) else { throw error }
+            }
+        }
+    }
+
     private func backUp() async throws {
         guard let store = makeStore() else { throw StopReason.notConfigured }
         guard PhotoLibrary.isReadable else { throw StopReason.noPhotoAccess }
@@ -172,12 +255,16 @@ final class BackupEngine: BackgroundWork {
         let ledger = try openLedger()
         backedUp = try await ledger.backedUp(destination: store.destinationID)
         let library = await Self.library(includesVideos: options.includesVideos)
-        let pending = BackupPlan.pending(library: library, backedUp: backedUp)
+        let attempts = try await ledger.attempts(destination: store.destinationID)
+        let pending = BackupPlan.pending(library: library, backedUp: backedUp, attempts: attempts)
         libraryCount = library.count
         pendingCount = pending.count
+        completedCount = 0
+        failures = []
         status = .running
 
         unlisted = []
+        lastListing = .now
         do {
             let existing = pending.isEmpty ? [:] : try await existingFiles()
             try await upload(pending, to: store, existing: existing, ledger: ledger, options: options)
@@ -201,6 +288,7 @@ final class BackupEngine: BackgroundWork {
                 uploadFractions[asset.id] = 0
                 group.addTask {
                     do {
+                        try await ledger.recordAttempt(asset.id, destination: store.destinationID)
                         return (asset, .success(try await self.upload(asset, to: store, existing: existing)))
                     } catch {
                         return (asset, .failure(error))
@@ -221,8 +309,11 @@ final class BackupEngine: BackgroundWork {
                     }
                 case .success(let photo):
                     consecutiveFailures = 0
+                    try await ledger.clearAttempts(asset.id, destination: store.destinationID)
                     if let photo { unlisted.append(Upload(asset: asset, photo: photo)) }
-                    if unlisted.count >= RemoteCatalog.segmentSize {
+                    if unlisted.count >= RemoteCatalog.segmentSize
+                        || lastListing.timeIntervalSinceNow < -Self.listingInterval
+                    {
                         try await listUploads(on: store, ledger: ledger)
                     }
                 }
@@ -239,6 +330,7 @@ final class BackupEngine: BackgroundWork {
             ($0.photo.photo.date ?? .distantPast) > ($1.photo.photo.date ?? .distantPast)
         }
         unlisted = []
+        lastListing = .now
         try await RemoteCatalog.publish(uploads.map(\.photo), to: store)
         for upload in uploads {
             try await ledger.markBackedUp(upload.asset, destination: store.destinationID)
@@ -291,6 +383,20 @@ final class BackupEngine: BackgroundWork {
     }
 
     private nonisolated static let exportFolder = URL.temporaryDirectory.appending(path: "Backup")
+
+    private static func isCancellation(_ error: any Error) -> Bool {
+        error is CancellationError || (error as? URLError)?.code == .cancelled
+    }
+
+    /// Whether the same backup may work in a moment, or on another network.
+    private static func isNetworkLoss(_ error: any Error) -> Bool {
+        if case StopReason.cellular = error { return true }
+        guard let error = error as? URLError else { return false }
+        return [
+            .notConnectedToInternet, .dataNotAllowed, .networkConnectionLost, .cannotFindHost,
+            .cannotConnectToHost, .timedOut,
+        ].contains(error.code)
+    }
 
     /// Whether the next photo would fail the same way.
     nonisolated static func stopsBackup(_ error: any Error) -> Bool {

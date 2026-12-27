@@ -9,6 +9,14 @@ public actor BackupLedger {
         public var errorDescription: String? { "Historique de sauvegarde illisible : \(message)" }
     }
 
+    /// How the last backups ended, which has to be known after the app was closed.
+    public struct LastRun: Sendable, Equatable {
+        /// End of the last backup that saved everything.
+        public let completed: Date?
+        /// What went wrong since then.
+        public let problem: String?
+    }
+
     private enum Value {
         case text(String)
         case real(Double)
@@ -33,6 +41,17 @@ public actor BackupLedger {
                 asset_id TEXT NOT NULL,
                 modified REAL NOT NULL,
                 PRIMARY KEY (destination, asset_id)
+            ) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS attempts (
+                destination TEXT NOT NULL,
+                asset_id TEXT NOT NULL,
+                count INTEGER NOT NULL,
+                PRIMARY KEY (destination, asset_id)
+            ) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS last_run (
+                destination TEXT NOT NULL PRIMARY KEY,
+                completed REAL NOT NULL,
+                problem TEXT NOT NULL
             ) WITHOUT ROWID;
             """
         guard sqlite3_exec(handle, schema, nil, nil, nil) == SQLITE_OK else {
@@ -67,7 +86,62 @@ public actor BackupLedger {
 
     /// Follows the backup folder when it moves.
     public func move(from old: String, to new: String) throws {
-        try execute("UPDATE OR REPLACE backed_up SET destination = ? WHERE destination = ?", [.text(new), .text(old)])
+        for table in ["backed_up", "attempts", "last_run"] {
+            try execute("UPDATE OR REPLACE \(table) SET destination = ? WHERE destination = ?", [.text(new), .text(old)])
+        }
+    }
+
+    // MARK: - Attempts
+
+    /// To call before sending an asset, so that one that crashes the app counts too.
+    public func recordAttempt(_ assetID: String, destination: String) throws {
+        try execute(
+            """
+            INSERT INTO attempts (destination, asset_id, count) VALUES (?, ?, 1)
+            ON CONFLICT (destination, asset_id) DO UPDATE SET count = count + 1
+            """, [.text(destination), .text(assetID)])
+    }
+
+    public func clearAttempts(_ assetID: String, destination: String) throws {
+        try execute("DELETE FROM attempts WHERE destination = ? AND asset_id = ?", [.text(destination), .text(assetID)])
+    }
+
+    /// How many times each asset was started without being saved.
+    public func attempts(destination: String) throws -> [String: Int] {
+        var result: [String: Int] = [:]
+        try execute("SELECT asset_id, count FROM attempts WHERE destination = ?", [.text(destination)]) { statement in
+            result[String(cString: sqlite3_column_text(statement, 0))] = Int(sqlite3_column_int64(statement, 1))
+        }
+        return result
+    }
+
+    // MARK: - Last run
+
+    /// - Parameter problem: nil when everything was saved.
+    public func recordRun(at date: Date, problem: String?, destination: String) throws {
+        if let problem {
+            try execute(
+                """
+                INSERT INTO last_run (destination, completed, problem) VALUES (?, 0, ?)
+                ON CONFLICT (destination) DO UPDATE SET problem = excluded.problem
+                """, [.text(destination), .text(problem)])
+        } else {
+            try execute(
+                "INSERT OR REPLACE INTO last_run (destination, completed, problem) VALUES (?, ?, '')",
+                [.text(destination), .real(date.timeIntervalSinceReferenceDate)])
+        }
+    }
+
+    public func lastRun(destination: String) throws -> LastRun? {
+        var result: LastRun?
+        try execute("SELECT completed, problem FROM last_run WHERE destination = ?", [.text(destination)]) { statement in
+            let completed = sqlite3_column_double(statement, 0)
+            let problem = String(cString: sqlite3_column_text(statement, 1))
+            result = LastRun(
+                completed: completed == 0 ? nil : Date(timeIntervalSinceReferenceDate: completed),
+                problem: problem.isEmpty ? nil : problem)
+        }
+        return result
     }
 
     private func execute(_ sql: String, _ values: [Value], row: (OpaquePointer) -> Void = { _ in }) throws {

@@ -23,15 +23,43 @@ enum BackupScheduler {
     private static let backupIdentifier = "app.piyp.ios.backup.manual"
     private static let thumbnailsIdentifier = "app.piyp.ios.thumbnails.manual"
     private static let verificationIdentifier = "app.piyp.ios.verification.manual"
+    /// Once everything is saved, there is no point in running again the same night.
+    private static let pauseAfterSuccess: TimeInterval = 6 * 60 * 60
+
+    /// iOS kills an app that does not end its task soon after it expires, and then runs it less often.
+    @MainActor
+    private final class Completion {
+        private var task: BGTask?
+
+        init(_ task: BGTask) { self.task = task }
+
+        var isPending: Bool { task != nil }
+
+        func end(success: Bool) {
+            task?.setTaskCompleted(success: success)
+            task = nil
+        }
+
+        /// Leaves a moment to list what was sent. An export from iCloud may take much longer to stop.
+        func endSoon() async {
+            try? await Task.sleep(for: .seconds(5))
+            end(success: false)
+        }
+    }
 
     static func registerTasks(
         backup: BackupEngine, remote: RemoteLibrary, space: SpaceSaver, settings: BackupSettings
     ) {
         register(nightlyIdentifier) { task in
+            // A request is only good for one run. Without a new one, there would be no other night
+            // until the person opens the app again.
+            scheduleNightlyWork(settings: settings)
             var works: [any BackgroundWork] = []
             if settings.backsUpAtNight { works.append(backup) }
             if settings.preparesThumbnailsAtNight { works.append(remote) }
-            runNightly(works, with: task)
+            runNightly(works, with: task) {
+                scheduleNightlyWork(settings: settings, after: pauseAfterSuccess)
+            }
         }
         register(backupIdentifier) { follow(backup, with: $0) }
         register(thumbnailsIdentifier) { follow(remote, with: $0) }
@@ -53,7 +81,7 @@ enum BackupScheduler {
     }
 
     /// Asks iOS for a run while the iPhone charges. The system picks the time, usually at night.
-    static func scheduleNightlyWork(settings: BackupSettings) {
+    static func scheduleNightlyWork(settings: BackupSettings, after delay: TimeInterval = 0) {
         guard settings.backsUpAtNight || settings.preparesThumbnailsAtNight else {
             BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: nightlyIdentifier)
             return
@@ -61,6 +89,7 @@ enum BackupScheduler {
         let request = BGProcessingTaskRequest(identifier: nightlyIdentifier)
         request.requiresNetworkConnectivity = true
         request.requiresExternalPower = true
+        if delay > 0 { request.earliestBeginDate = Date(timeIntervalSinceNow: delay) }
         // Fails in the simulator, and when Background App Refresh is turned off.
         try? BGTaskScheduler.shared.submit(request)
     }
@@ -81,37 +110,48 @@ enum BackupScheduler {
     }
 
     private static func follow(_ work: any BackgroundWork, with task: BGTask) {
+        let completion = Completion(task)
         task.expirationHandler = {
-            Task { @MainActor in work.stop() }
+            Task { @MainActor in
+                work.stop()
+                await completion.endSoon()
+            }
         }
         Task {
             if let task = task as? BGContinuedProcessingTask {
                 // iOS ends tasks that do not report any progress.
                 task.progress.totalUnitCount = 10_000
-                while work.isRunning {
+                while work.isRunning, completion.isPending {
                     task.progress.completedUnitCount = Int64(work.progress * 10_000)
                     task.updateTitle(task.title, subtitle: "\(work.completedCount) sur \(work.pendingCount)")
                     try? await Task.sleep(for: .seconds(1))
                 }
             }
             await work.waitUntilFinished()
-            task.setTaskCompleted(success: work.isSuccessful)
+            completion.end(success: work.isSuccessful)
         }
     }
 
     /// One after the other: saving new photos matters more than preparing thumbnails.
-    private static func runNightly(_ works: [any BackgroundWork], with task: BGTask) {
+    private static func runNightly(_ works: [any BackgroundWork], with task: BGTask, onSuccess: @escaping @MainActor () -> Void) {
+        let completion = Completion(task)
         let run = Task {
             for work in works where !Task.isCancelled {
+                // Already started in the app, or still stopping since the last time.
+                await work.waitUntilFinished()
+                guard !Task.isCancelled else { break }
                 work.start()
                 await work.waitUntilFinished()
             }
-            task.setTaskCompleted(success: works.allSatisfy(\.isSuccessful))
+            let isSuccessful = !Task.isCancelled && works.allSatisfy(\.isSuccessful)
+            if isSuccessful { onSuccess() }
+            completion.end(success: isSuccessful)
         }
         task.expirationHandler = {
             Task { @MainActor in
                 run.cancel()
                 for work in works { work.stop() }
+                await completion.endSoon()
             }
         }
     }

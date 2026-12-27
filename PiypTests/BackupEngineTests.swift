@@ -16,11 +16,16 @@ private actor MemoryStore: RemoteStore {
     /// By path from the top of the server.
     private(set) var files: [String: Data] = [:]
     private(set) var isIntact = true
-    private let error: RemoteStoreError?
+    private var error: RemoteStoreError?
+    private var uploadsBeforeNetworkLoss: Int?
 
     init(failingWith error: RemoteStoreError? = nil) {
         self.error = error
     }
+
+    func fail(with error: RemoteStoreError?) { self.error = error }
+    /// The network drops once, after this number of uploads.
+    func loseNetwork(after count: Int) { uploadsBeforeNetworkLoss = count }
 
     /// Paths of the originals, without the index.
     var originals: [String] { files.keys.filter { $0.hasPrefix("Piyp/") && !$0.hasPrefix("Piyp/_") } }
@@ -36,6 +41,10 @@ private actor MemoryStore: RemoteStore {
 
     func upload(_ file: BackupFile, progress: @escaping @Sendable (Int64) -> Void) throws -> UploadOutcome {
         if let error { throw error }
+        if let count = uploadsBeforeNetworkLoss {
+            uploadsBeforeNetworkLoss = count > 0 ? count - 1 : nil
+            if count == 0 { throw URLError(.notConnectedToInternet) }
+        }
         let path = key(.backup(file.folder + [file.name]))
         guard files[path] == nil else { return .alreadyPresent }
         let data = try Data(contentsOf: file.localURL)
@@ -94,6 +103,11 @@ private actor MemoryStore: RemoteStore {
         downloadCount += 1
         try read(path, range: nil).write(to: destination)
     }
+}
+
+@MainActor
+private final class Counter {
+    var value = 0
 }
 
 /// Answers the confirmation of iOS.
@@ -192,6 +206,96 @@ struct BackupEngineTests {
         await engine.waitUntilFinished()
         #expect(!engine.failures.isEmpty)
         #expect(engine.backedUp.isEmpty)
+    }
+
+    @Test func goesOnAfterANetworkLoss() async throws {
+        let store = MemoryStore()
+        await store.loseNetwork(after: 2)
+        let losses = Counter()
+        let engine = BackupEngine(
+            ledgerURL: ledgerURL, options: { .init(includesVideos: true, allowsCellular: true) },
+            waitForNetwork: { _ in
+                losses.value += 1
+                return true
+            },
+            makeStore: { store })
+        engine.start()
+        await engine.waitUntilFinished()
+        #expect(losses.value == 1)
+        #expect(engine.isSuccessful)
+        #expect(engine.backedUp.count == PHAsset.fetchAssets(with: nil).count)
+        #expect(await store.isIntact)
+
+        // Still known after a restart.
+        let restarted = makeEngine(store)
+        await restarted.loadHistory()
+        #expect(restarted.lastRun?.completed != nil)
+        #expect(restarted.lastRun?.problem == nil)
+    }
+
+    @Test func saysWhatRemainsWhenTheNetworkDoesNotComeBack() async throws {
+        let store = MemoryStore()
+        await store.loseNetwork(after: 0)
+        let engine = BackupEngine(
+            ledgerURL: ledgerURL, options: { .init(includesVideos: true, allowsCellular: true) },
+            waitForNetwork: { _ in false }, makeStore: { store })
+        engine.startByItself()
+        await engine.waitUntilFinished()
+        #expect(engine.status == .idle)
+        #expect(engine.lastRun?.completed == nil)
+        #expect(engine.lastRun?.problem != nil)
+    }
+
+    @Test func countsTheAttemptsThatFailed() async throws {
+        let store = MemoryStore(failingWith: .server(status: 500))
+        let engine = makeEngine(store)
+        engine.start()
+        await engine.waitUntilFinished()
+        let ledger = try BackupLedger(url: ledgerURL)
+        #expect(try await !ledger.attempts(destination: store.destinationID).isEmpty)
+        #expect(engine.lastRun?.problem != nil)
+
+        await store.fail(with: nil)
+        engine.start()
+        await engine.waitUntilFinished()
+        #expect(engine.isSuccessful)
+        #expect(try await ledger.attempts(destination: store.destinationID).isEmpty)
+        #expect(engine.lastRun?.problem == nil)
+    }
+
+    @Test func doesNotStartByItselfOncePaused() async {
+        let engine = makeEngine(MemoryStore())
+        engine.startByItself()
+        #expect(engine.isRunningByItself)
+        engine.pause()
+        await engine.waitUntilFinished()
+        engine.startByItself()
+        #expect(!engine.isRunning)
+    }
+
+    /// A backup that nobody asked for must not refuse what the person asks for.
+    @Test func makesWayForADeletion() async throws {
+        let store = MemoryStore()
+        let first = makeEngine(store)
+        first.start()
+        await first.waitUntilFinished()
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let remote = RemoteLibrary(
+            directory: folder.appending(path: "support"), cacheDirectory: folder.appending(path: "cache"),
+            makeStore: { store })
+        let engine = makeEngine(store)
+        remote.backup = engine
+        await remote.refresh()
+        let photo = try #require(remote.photos.first)
+
+        engine.startByItself()
+        #expect(engine.isRunningByItself)
+        try await remote.delete(photo)
+        #expect(engine.isRunningByItself)
+        await engine.waitUntilFinished()
+        #expect(engine.isSuccessful)
+        try await remote.loadTrash()
+        #expect(remote.trash.map(\.photo.id) == [photo.id])
     }
 
     @Test func showsTheServerWithoutAccessToTheIPhone() async throws {

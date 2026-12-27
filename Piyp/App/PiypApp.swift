@@ -27,9 +27,24 @@ struct PiypApp: App {
             case .background:
                 model.remote.saveLocalState()
                 BackupScheduler.scheduleNightlyWork(settings: model.settings)
-            case .active: Task { await model.remote.refresh() }
+                finishUploads()
+            case .active:
+                Task {
+                    await model.remote.refresh()
+                    if model.settings.backsUpWhenOpened { model.backup.startByItself() }
+                }
             default: break
             }
+        }
+    }
+
+    /// Uses the seconds that iOS leaves to an app that goes away. A small backup ends there.
+    private func finishUploads() {
+        guard model.backup.isRunning else { return }
+        let time = BackgroundTime()
+        Task {
+            await model.backup.waitUntilFinished()
+            time.end()
         }
     }
 }
@@ -55,6 +70,7 @@ final class AppModel {
             ledgerURL: URL.applicationSupportDirectory.appending(path: "backup.sqlite"),
             options: { settings.options },
             existingFiles: { try await remote.existingFiles() },
+            onSuccess: { BackupReminder.reset(settings: settings) },
             makeStore: { settings.makeStore(allowsCellular: settings.allowsCellular) })
         remote.backup = backup
         space = SpaceSaver(
