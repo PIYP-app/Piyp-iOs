@@ -69,7 +69,6 @@ final class FaceTrial {
     private static let batchSize = 16
     private static let parallelDownloads = 3
     private nonisolated static let originalSide = 3000
-    private nonisolated static let faceSide = 200.0
 
     private(set) var step = Step.idle
     private(set) var message: String?
@@ -217,12 +216,7 @@ final class FaceTrial {
 
         var faces: [GroupedFace] = []
         for try await (entityID, members) in analyzer.allFacesByEntityID {
-            faces += members.map {
-                // The documentation places the origin at the top left, but iOS 27 counts from the bottom.
-                var bounds = $0.bounds
-                bounds.origin.y = 1 - bounds.maxY
-                return GroupedFace(photoID: $0.assetID.rawValue, bounds: bounds, groupID: "\(entityID)")
-            }
+            faces += members.map { GroupedFace($0, in: entityID) }
         }
         let elapsed = start.duration(to: .now)
         let (groups, width) = await Self.illustrate(faces, with: pictures)
@@ -250,10 +244,10 @@ final class FaceTrial {
                 else { return }
                 widths += found.map { $0.bounds.width * Double(image.width) }
                 for face in found where members[face.groupID] != nil {
-                    guard let cut = cut(face.bounds, from: image) else { continue }
+                    guard let cut = image.face(at: face.bounds) else { continue }
                     count += 1
                     portraits[face.groupID, default: []].append(
-                        Portrait(id: count, photoID: face.photoID, bounds: face.bounds, image: cut))
+                        Portrait(id: count, photoID: face.photoID, bounds: face.bounds, image: UIImage(cgImage: cut)))
                 }
             }
         }
@@ -264,22 +258,6 @@ final class FaceTrial {
         return (
             groups.sorted { ($0.photoCount, $0.id) > ($1.photoCount, $1.id) },
             widths.isEmpty ? 0 : Int(widths[widths.count / 2]))
-    }
-
-    private nonisolated static func cut(_ bounds: CGRect, from image: CGImage) -> UIImage? {
-        let (width, height) = (Double(image.width), Double(image.height))
-        // A square, a little larger than the face.
-        let side = max(bounds.width * width, bounds.height * height) * 1.3
-        let square = CGRect(
-            x: bounds.midX * width - side / 2, y: bounds.midY * height - side / 2, width: side, height: side)
-        guard let face = image.cropping(to: square.integral) else { return nil }
-        let scale = min(faceSide / Double(max(face.width, face.height)), 1)
-        let size = CGSize(width: Double(face.width) * scale, height: Double(face.height) * scale)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
-            UIImage(cgImage: face).draw(in: CGRect(origin: .zero, size: size))
-        }
     }
 
     /// Turns the photo upright, like its thumbnail, so that faces are at the same place in both.

@@ -18,6 +18,7 @@ struct CollectionsView: View {
         NavigationStack(path: $path) {
             List {
                 albumsSection
+                PeopleLink()
                 phoneAlbumsSection
                 tripsSection
                 categoriesSection

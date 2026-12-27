@@ -267,8 +267,7 @@ final class RemoteLibrary: BackgroundWork {
     /// Runs of photos that have a thumbnail, spread over the whole library. Neighbours are read from the
     /// server together, so this costs few requests.
     func thumbnailSample(runs: Int = 10, of length: Int = 32) -> [RemotePhoto] {
-        let unread = Set(unread.map(\.id))
-        let photos = photos.filter { $0.kind != .video && !unread.contains($0.id) }
+        let photos = readPhotos.filter { $0.kind != .video }
         guard photos.count > runs * length else { return photos }
         return (0..<runs).flatMap { run in
             let start = run * (photos.count - length) / max(runs - 1, 1)
@@ -276,10 +275,20 @@ final class RemoteLibrary: BackgroundWork {
         }
     }
 
+    /// Photos whose thumbnail has been made, or could not be.
+    var readPhotos: [RemotePhoto] {
+        let unread = Set(unread.map(\.id))
+        return photos.filter { !unread.contains($0.id) }
+    }
+
+    /// Tells one storage from another. Nil when none is connected.
+    var storageName: String? { store.map(Self.folderName) }
+
     /// The encoded thumbnail, if it has already been made.
-    func thumbnailData(for photo: RemotePhoto) async throws -> Data? {
+    /// - Parameter usesNetwork: when false, only looks on this iPhone.
+    func thumbnailData(for photo: RemotePhoto, usesNetwork: Bool = true) async throws -> Data? {
         if let photo = prepared[photo.id] { return photo.thumbnail }
-        return try await catalog?.thumbnail(for: photo.id)
+        return try await catalog?.thumbnail(for: photo.id, usesNetwork: usesNetwork)
     }
 
     /// Reads a photo for the first time.

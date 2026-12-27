@@ -181,13 +181,20 @@ public actor RemoteCatalog {
     public func contains(_ id: String) -> Bool { locations[id] != nil }
 
     /// The encoded thumbnail, from the disk if it was already read. Nil when the photo has none.
-    public func thumbnail(for id: String) async throws -> Data? {
+    /// - Parameter usesNetwork: when false, a thumbnail that is not on the disk is also nil.
+    public func thumbnail(for id: String, usesNetwork: Bool = true) async throws -> Data? {
         guard let location = locations[id], let segment = segments[location.segment] else { return nil }
         let entry = segment.entries[location.index]
         guard entry.thumbnailLength > 0 else { return nil }
         let block = Block(segment: location.segment, number: location.index / Self.blockSize)
         let range = segment.range(ofBlock: block.number)
-        let data = try await load(block, range: range)
+        let data: Data
+        if usesNetwork {
+            data = try await load(block, range: range)
+        } else {
+            guard let saved = savedBlock(block, range: range) else { return nil }
+            data = saved
+        }
         let start = data.startIndex + Int(entry.thumbnailOffset - range.lowerBound)
         return data.subdata(in: start..<(start + Int(entry.thumbnailLength)))
     }
@@ -195,9 +202,9 @@ public actor RemoteCatalog {
     /// Thumbnails of one screen ask for the same block at the same time and share one request.
     private func load(_ block: Block, range: Range<Int64>) async throws -> Data {
         if let task = loading[block] { return try await task.value }
+        if let data = savedBlock(block, range: range) { return data }
         let file = thumbnailDirectory.appending(path: block.fileName)
         let task = Task { [store] in
-            if let data = try? Data(contentsOf: file), data.count == range.count { return data }
             let data = try await store.read(Self.folder.appending("\(block.segment).thumbs"), range: range)
             guard data.count == range.count else { throw URLError(.cannotDecodeContentData) }
             try? data.write(to: file, options: .atomic)
@@ -206,6 +213,13 @@ public actor RemoteCatalog {
         loading[block] = task
         defer { loading[block] = nil }
         return try await task.value
+    }
+
+    private func savedBlock(_ block: Block, range: Range<Int64>) -> Data? {
+        guard let data = try? Data(contentsOf: thumbnailDirectory.appending(path: block.fileName), options: .mappedIfSafe),
+              data.count == range.count
+        else { return nil }
+        return data
     }
 
     private func indexFile(_ id: String) -> URL {
