@@ -21,8 +21,10 @@ struct PlacesView: View {
         PhotoMap(timeline: library.timeline, version: library.version, remote: remote) { identifiers, coordinate in
             Task {
                 async let timeline = library.timeline.subset(withIdentifiers: identifiers)
-                async let title = PlaceNames.find(coordinate)
-                selection = await Selection(identifiers: identifiers, timeline: timeline, title: title ?? "Lieu")
+                async let place = try? PlaceNames.find(coordinate)
+                let title = await place?.title ?? ""
+                selection = await Selection(
+                    identifiers: identifiers, timeline: timeline, title: title.isEmpty ? "Lieu" : title)
             }
         }
         .ignoresSafeArea()

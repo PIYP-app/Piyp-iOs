@@ -56,6 +56,24 @@ final class PiypUITests: XCTestCase {
         capture("4-lieux")
     }
 
+    /// The names of the places come from Apple, so the test only counts on dates.
+    func testSearches() async throws {
+        app.tabBars.buttons["Rechercher"].tap()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 30))
+        // Leaves some time to name the places.
+        try await Task.sleep(for: .seconds(15))
+        capture("21-recherche")
+        tap(field, until: app.keyboards.firstMatch)
+        field.typeText("photos de novembre 2026")
+        XCTAssertTrue(app.navigationBars["6 photos"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.cells["photo"].firstMatch.waitForExistence(timeout: 15))
+        capture("22-resultats")
+        field.typeText(" zblorg")
+        XCTAssertTrue(text(containing: "Piyp ne connaît pas").waitForExistence(timeout: 30))
+        capture("23-mot-inconnu")
+    }
+
     /// Makes an album, fills it, marks a favourite, then leaves everything as it was.
     func testMakesAnAlbum() {
         app.tabBars.buttons["Collections"].tap()
