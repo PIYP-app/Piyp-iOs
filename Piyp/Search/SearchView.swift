@@ -10,7 +10,6 @@ struct SearchView: View {
 
     @Environment(PhotoSearcher.self) private var search
     @Environment(PhotoAnalysis.self) private var analysis
-    @Environment(PlaceNames.self) private var places
     @Environment(RemoteLibrary.self) private var remote
     @Environment(BackupEngine.self) private var backup
     @State private var text = ""
@@ -63,8 +62,9 @@ struct SearchView: View {
             } footer: {
                 Text(
                     """
-                    Tu peux combiner les mots, par exemple « plage Nice 2024 ». Les photos sont analysées sur cet iPhone. \
-                    Pour trouver le nom des lieux, seules leurs coordonnées sont envoyées à Apple.
+                    Tu peux combiner les mots, par exemple « plage Nice 2024 ». La recherche se fait entièrement sur \
+                    cet iPhone et n'envoie rien. Noms des lieux : [GeoNames](https://www.geonames.org), \
+                    [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.fr).
                     """)
             }
         }
@@ -88,7 +88,7 @@ struct SearchView: View {
         }
     }
 
-    private var isWorking: Bool { analysis.pendingCount > 0 || places.waitingCount > 0 }
+    private var isWorking: Bool { analysis.pendingCount > 0 }
 
     /// Tells why a photo may be missing from the results.
     @ViewBuilder
@@ -100,9 +100,6 @@ struct SearchView: View {
             ProgressView(value: Double(analysis.completedCount), total: Double(analysis.pendingCount)) {
                 Text("Analyse des photos : \(analysis.completedCount) sur \(analysis.pendingCount)").monospacedDigit()
             }
-        }
-        if places.waitingCount > 0 {
-            Text("Lieux à nommer : \(places.waitingCount.formatted())").foregroundStyle(.secondary)
         }
         if analysis.waitingCount > 0 {
             Text(

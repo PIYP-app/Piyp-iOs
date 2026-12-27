@@ -67,6 +67,35 @@ struct AnimalBookTests {
         #expect(book.content(of: seen).animals[0].seen == [seen[1], seen[2]])
     }
 
+    @Test func whatLooksLikeARefusedPictureIsNotSuggested() throws {
+        func cat(_ photo: Int, _ values: [Float]) -> SeenAnimal {
+            SeenAnimal(
+                photoID: "photo-\(photo)",
+                sighting: AnimalSighting(
+                    kind: .cat, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), print: AnimalPrint(values)))
+        }
+        let seen = [cat(1, [1, 0]), cat(2, [0.5, 1]), cat(3, [0.45, 1]), cat(4, [1, 0.2])]
+        var book = AnimalBook()
+        let id = try named(book.name([seen[0]], "Minou", kind: .cat))
+        #expect(book.content(of: seen).suggestions[id] == [seen[3], seen[1], seen[2]])
+        book.refuse([seen[1]], as: id)
+        #expect(book.content(of: seen).suggestions[id] == [seen[3]])
+    }
+
+    @Test func whatAllCatsShareDoesNotCount() {
+        let common = AnimalAverage.of(.cat)
+        #expect(common.direction.count == 768)
+        #expect(AnimalAverage.of(.dog).direction.count == 768)
+        func print(_ index: Int) -> AnimalPrint {
+            var values = common.direction.map { $0 * common.weight }
+            values[index] += 0.5
+            return AnimalPrint(values)
+        }
+        #expect(print(3).similarity(to: print(400)) > 0.5)
+        #expect(print(3).distinctive(among: .cat).similarity(to: print(400).distinctive(among: .cat)) < 0.2)
+        #expect(print(3).distinctive(among: .cat).similarity(to: print(3).distinctive(among: .cat)) > 0.99)
+    }
+
     @Test func eachAnimalIsSuggestedForTheClosestName() throws {
         var book = AnimalBook()
         let seen = animals(1...4, look: 0) + animals(5...8, look: 1) + animals(9...10, look: 0, kind: .dog)

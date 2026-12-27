@@ -30,7 +30,8 @@ enum AnimalFinder {
         var animals: [AnimalSighting] = []
         for (kind, bounds) in places {
             guard let part = image.square(around: bounds, margin: 1, maximumSide: 400) else { continue }
-            var request = GenerateImageFeaturePrintRequest()
+            // Always the same one: prints of two revisions cannot be compared, nor with `AnimalAverage`.
+            var request = GenerateImageFeaturePrintRequest(.revision2)
             request.cropAndScaleAction = .scaleToFit
             let print = try await request.perform(on: part)
             guard print.elementType == .float else { continue }

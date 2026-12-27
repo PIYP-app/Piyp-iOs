@@ -72,8 +72,10 @@ public struct AnimalBook: Codable, Sendable, Equatable {
         public init() {}
     }
 
-    /// Below that, two animals are most often different.
-    public static let minimumSimilarity: Float = 0.7
+    /// Measured on public photos of 34 cats and 45 dogs, starting from three pictures of each, among hundreds of
+    /// pictures of others. The suggestions find 95 % of the pictures of a cat, and 70 % of those of a dog.
+    private static let minimumSimilarity: Float = 0.25
+    /// The few closest pictures count: an animal does not look the same from the front and from the back.
     private static let comparedCount = 3
 
     private var entries: [Entry] = []
@@ -88,17 +90,23 @@ public struct AnimalBook: Codable, Sendable, Equatable {
         let confirmed = entries.map { Set(find($0.confirmed)).sorted() }
         let refused = entries.map { Set(find($0.refused)) }
         let named = Set(confirmed.joined())
+        let looks = seen.map { $0.sighting.print.distinctive(among: $0.sighting.kind) }
 
         var content = Content()
         var scores: [Int: [(position: Int, score: Float)]] = [:]
         for position in seen.indices where !named.contains(position) {
             content.unnamed.append(seen[position])
-            let candidates = entries.indices.filter {
-                entries[$0].kind == seen[position].sighting.kind && !refused[$0].contains(position)
+            var best: (entry: Int, score: Float)?
+            for entry in entries.indices where entries[entry].kind == seen[position].sighting.kind {
+                guard !refused[entry].contains(position) else { continue }
+                let known = confirmed[entry].map { looks[$0].similarity(to: looks[position]) }.sorted(by: >)
+                    .prefix(Self.comparedCount)
+                guard let closest = known.first else { continue }
+                // Looks more like a picture that was refused than like any of the right ones.
+                if refused[entry].contains(where: { looks[$0].similarity(to: looks[position]) > closest }) { continue }
+                let score = known.reduce(0, +) / Float(known.count)
+                if score > best?.score ?? 0 { best = (entry, score) }
             }
-            let best = candidates
-                .map { (entry: $0, score: Self.score(seen[position], among: confirmed[$0].map { seen[$0] })) }
-                .max { $0.score < $1.score }
             guard let best, best.score >= Self.minimumSimilarity else { continue }
             scores[best.entry, default: []].append((position, best.score))
         }
@@ -115,13 +123,6 @@ public struct AnimalBook: Codable, Sendable, Equatable {
             }
             .sorted { ($0.photoIDs.count, $1.name) > ($1.photoIDs.count, $0.name) }
         return content
-    }
-
-    /// The few closest pictures count: an animal does not look the same from the front and from the back.
-    private static func score(_ animal: SeenAnimal, among known: [SeenAnimal]) -> Float {
-        let closest = known.map { $0.sighting.print.similarity(to: animal.sighting.print) }
-            .sorted(by: >).prefix(comparedCount)
-        return closest.isEmpty ? 0 : closest.reduce(0, +) / Float(closest.count)
     }
 
     // MARK: - Changes

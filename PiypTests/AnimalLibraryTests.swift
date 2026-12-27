@@ -11,9 +11,10 @@ import Testing
 struct AnimalLibraryTests {
     private let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
 
-    private func photo(_ id: String) -> RemotePhoto {
+    private func photo(_ id: String, day: Double) -> RemotePhoto {
+        // Two photos of the same moment would count as one.
         RemotePhoto(
-            id: id, date: .now, kind: .photo, width: 400, height: 300, duration: 0, latitude: nil, longitude: nil, files: [])
+            id: id, date: Date(timeIntervalSince1970: day * 86400), kind: .photo, width: 400, height: 300, duration: 0, latitude: nil, longitude: nil, files: [])
     }
 
     private func library(showing photos: [RemotePhoto]) async -> (AnimalLibrary, PhotoAnalysis) {
@@ -30,7 +31,7 @@ struct AnimalLibraryTests {
         try await FindingsFile(url: directory.appending(path: "Analysis/findings.jsonl"))
             .append(["a", "b", "gone"].reduce(into: [:]) { $0[$1] = PhotoFindings(labels: [], animals: [cat]) })
 
-        let (library, analysis) = await library(showing: [photo("a"), photo("b")])
+        let (library, analysis) = await library(showing: [photo("b", day: 2), photo("a", day: 1)])
         library.start()
         while analysis.isRunning { try await Task.sleep(for: .milliseconds(20)) }
         await library.refresh()
@@ -44,7 +45,7 @@ struct AnimalLibraryTests {
         #expect(library.animal(minou.id)?.photoIDs == ["a", "b"])
 
         // The app is opened again.
-        let (again, analysisAgain) = await self.library(showing: [photo("a"), photo("b")])
+        let (again, analysisAgain) = await self.library(showing: [photo("b", day: 2), photo("a", day: 1)])
         again.start()
         while analysisAgain.isRunning { try await Task.sleep(for: .milliseconds(20)) }
         await again.refresh()

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A trip and the name of its place, which is asked when the trip comes on screen.
+/// A trip and the name of its place, which is looked up when the trip comes on screen.
 struct TripCard: View {
     let trip: CollectionIndex.Trip
     var side: CGFloat? = 220
@@ -11,7 +11,7 @@ struct TripCard: View {
         CollectionCard(
             title: places.name(at: trip.coordinate) ?? "Voyage", subtitle: trip.dates,
             item: collections.cover(of: .trip(trip.id)), symbol: "suitcase", side: side)
-            .task(id: trip.id) { await places.load(trip.coordinate) }
+            .task(id: trip.id) { await places.load([trip.coordinate]) }
     }
 }
 

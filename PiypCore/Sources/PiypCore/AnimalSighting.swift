@@ -46,6 +46,15 @@ public struct AnimalPrint: Codable, Sendable, Hashable {
         try container.encode(bytes)
     }
 
+    /// The print without what it shares with any animal of that kind.
+    func distinctive(among kind: AnimalSighting.Kind) -> AnimalPrint {
+        let average = AnimalAverage.of(kind)
+        guard average.direction.count == bytes.count, length > 0 else { return self }
+        return AnimalPrint(zip(bytes, average.direction).map { byte, common in
+            Float(Int8(bitPattern: byte)) / length - common * average.weight
+        })
+    }
+
     /// 1 for the same picture, around 0 for pictures that have nothing in common.
     public func similarity(to other: AnimalPrint) -> Float {
         // Prints made by two versions of iOS cannot be compared.

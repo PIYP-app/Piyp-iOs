@@ -111,10 +111,10 @@ final class PhotoSearcher {
         let timeline = collections.index.timeline
         guard UserDefaults.standard.bool(forKey: Self.usedKey), timeline.count > 0 else { return }
         analysis.start(timeline)
+        // Fast enough to never overlap, except when the library has just changed twice.
         guard naming == nil else { return }
         naming = Task {
-            let coordinates = await Self.coordinates(in: timeline)
-            await places.loadAll(coordinates)
+            await places.load(await Self.coordinates(in: timeline))
             naming = nil
         }
     }
@@ -122,7 +122,6 @@ final class PhotoSearcher {
     /// iOS does not let an app analyze photos in the background.
     func stop() {
         analysis.stop()
-        naming?.cancel()
         stopPeople()
     }
 

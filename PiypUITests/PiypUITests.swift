@@ -56,19 +56,19 @@ final class PiypUITests: XCTestCase {
         capture("4-lieux")
     }
 
-    /// The names of the places come from Apple, so the test only counts on dates.
     func testSearches() async throws {
         app.tabBars.buttons["Rechercher"].tap()
         let field = app.searchFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 30))
-        // Leaves some time to name the places.
-        try await Task.sleep(for: .seconds(15))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Lyon, France")).firstMatch
+            .waitForExistence(timeout: 60))
         capture("21-recherche")
         tap(field, until: app.keyboards.firstMatch)
         field.typeText("photos de novembre 2026")
-        XCTAssertTrue(app.navigationBars["6 photos"].waitForExistence(timeout: 30))
-        XCTAssertTrue(app.cells["photo"].firstMatch.waitForExistence(timeout: 15))
+        try await waitForPhotos(6)
         capture("22-resultats")
+        field.typeText(" lyon")
+        try await waitForPhotos(1)
         field.typeText(" zblorg")
         XCTAssertTrue(text(containing: "Piyp ne connaît pas").waitForExistence(timeout: 30))
         capture("23-mot-inconnu")
@@ -83,6 +83,14 @@ final class PiypUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Animaux"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.staticTexts["Aucun animal"].waitForExistence(timeout: 180))
         capture("24-animaux")
+    }
+
+    /// iOS may hide the title, which gives their number, while the person types.
+    private func waitForPhotos(_ count: Int) async throws {
+        let photos = app.cells.matching(identifier: "photo")
+        let deadline = Date.now.addingTimeInterval(30)
+        while photos.count != count, Date.now < deadline { try await Task.sleep(for: .milliseconds(500)) }
+        XCTAssertEqual(photos.count, count, app.debugDescription)
     }
 
     /// Makes an album, fills it, marks a favourite, then leaves everything as it was.
@@ -174,7 +182,12 @@ final class PiypUITests: XCTestCase {
         folder.tap()
         XCTAssertTrue(app.navigationBars["Private"].waitForExistence(timeout: 15))
         capture("8-photos-en-ligne")
-        app.cells.buttons["Photos"].tap()
+        // On a slow simulator, iOS may only offer to save the password now, on top of the list.
+        let photos = app.cells.buttons["Photos"], refusal = app.buttons["Not Now"]
+        for _ in 0..<30 where !photos.isHittable {
+            if refusal.exists, refusal.isHittable { refusal.tap() } else { RunLoop.current.run(until: .now + 1) }
+        }
+        photos.tap()
         app.navigationBars["Photos"].buttons["Choisir"].tap()
         let form = app.navigationBars["Dossier de travail"]
         XCTAssertTrue(form.waitForExistence(timeout: 15))
