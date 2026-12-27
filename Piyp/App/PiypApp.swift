@@ -22,6 +22,7 @@ struct PiypApp: App {
                 .environment(model.backup)
                 .environment(model.space)
                 .environment(model.collections)
+                .environment(model.places)
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
@@ -60,6 +61,7 @@ final class AppModel {
     let backup: BackupEngine
     let space: SpaceSaver
     let collections: CollectionStore
+    let places = PlaceNames(directory: .applicationSupportDirectory)
 
     init() {
         let settings = settings

@@ -11,6 +11,8 @@ final class CollectionStore {
         case album(PhotoCollections.Album.ID)
         case favorites
         case category(MediaCategory)
+        case trip(CollectionIndex.Trip.ID)
+        case phoneAlbum(PhoneAlbum.ID)
     }
 
     struct Album: Identifiable {
@@ -27,6 +29,9 @@ final class CollectionStore {
     }
 
     private(set) var albums: [Album] = []
+    /// Without the ones that were copied to an album of Piyp.
+    var phoneAlbums: [PhoneAlbum] { allPhoneAlbums.filter { !isCopied($0) } }
+    private var allPhoneAlbums: [PhoneAlbum] = []
     private(set) var favorites: [Int] = []
     /// Of the photos of the server. iOS keeps those of the iPhone.
     private(set) var favoriteIdentifiers: Set<String> = []
@@ -66,11 +71,22 @@ final class CollectionStore {
         lastRequest += 1
         let request = lastRequest
         let index = await CollectionIndex.make(timeline)
+        let phoneAlbums = await PhoneAlbum.all(in: index)
         // Several changes may overlap. Only the last one counts.
         guard request == lastRequest else { return }
         self.index = index
+        allPhoneAlbums = phoneAlbums
         refresh()
         followFavoritesOfTheIPhone()
+    }
+
+    /// The library does not say when an album changes in another app.
+    func refreshPhoneAlbums() async {
+        let request = lastRequest
+        let albums = await PhoneAlbum.all(in: index)
+        guard request == lastRequest, albums != allPhoneAlbums else { return }
+        allPhoneAlbums = albums
+        version += 1
     }
 
     func positions(of source: Source) -> [Int] {
@@ -78,10 +94,22 @@ final class CollectionStore {
         case .album(let id): album(id)?.positions ?? []
         case .favorites: favorites
         case .category(let category): index.categories[category] ?? []
+        case .trip(let id): trip(id)?.positions ?? []
+        case .phoneAlbum(let id): phoneAlbum(id)?.positions ?? []
         }
     }
 
     func album(_ id: Album.ID) -> Album? { albums.first { $0.id == id } }
+
+    func trip(_ id: CollectionIndex.Trip.ID) -> CollectionIndex.Trip? { index.trips.first { $0.id == id } }
+
+    func phoneAlbum(_ id: PhoneAlbum.ID) -> PhoneAlbum? { allPhoneAlbums.first { $0.id == id } }
+
+    private func isCopied(_ phoneAlbum: PhoneAlbum) -> Bool {
+        albums.contains { album in
+            album.name == Self.cleaned(phoneAlbum.name) && Set(phoneAlbum.positions).isSubset(of: album.positions)
+        }
+    }
 
     func photos(of source: Source) async -> PhotoTimeline {
         let timeline = index.timeline
@@ -130,6 +158,18 @@ final class CollectionStore {
         change { $0.createAlbum(named: Self.cleaned(name), with: photos) }
     }
 
+    /// Makes the same albums in Piyp, or completes those of the same name.
+    func copy(_ phoneAlbums: [PhoneAlbum]) {
+        for phoneAlbum in phoneAlbums {
+            let photos = phoneAlbum.positions.map { index.timeline.item(at: $0).reference }
+            if let album = albums.first(where: { $0.name == Self.cleaned(phoneAlbum.name) }) {
+                add(photos, to: album.id)
+            } else {
+                createAlbum(named: phoneAlbum.name, with: photos)
+            }
+        }
+    }
+
     func renameAlbum(_ id: Album.ID, to name: String) {
         change { $0.renameAlbum(id, to: Self.cleaned(name)) }
     }
@@ -141,7 +181,11 @@ final class CollectionStore {
     func add(_ photos: [PhotoReference], to id: Album.ID) {
         guard let album = album(id) else { return }
         // Some may be there under the identifier that another iPhone gave them.
-        let new = photos.filter { !contains([$0], in: album) }
+        let identifiers = Set(album.photos.map(\.id))
+        let positions = Set(album.positions)
+        let new = photos.filter { photo in
+            !identifiers.contains(photo.id) && index.position(of: photo).map { positions.contains($0) } != true
+        }
         change { $0.setPhotos(new, areIn: true, album: id) }
     }
 
