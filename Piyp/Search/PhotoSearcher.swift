@@ -62,17 +62,24 @@ final class PhotoSearcher {
     private let analysis: PhotoAnalysis
     private let places: PlaceNames
     private let people: AnyObject?
+    private let animals: AnimalLibrary?
     private let remote: RemoteLibrary
     private var naming: Task<Void, Never>?
 
     init(
-        collections: CollectionStore, analysis: PhotoAnalysis, places: PlaceNames, people: AnyObject?, remote: RemoteLibrary
+        collections: CollectionStore, analysis: PhotoAnalysis, places: PlaceNames, people: AnyObject?, remote: RemoteLibrary,
+        animals: AnimalLibrary? = nil
     ) {
         self.collections = collections
         self.analysis = analysis
         self.places = places
         self.people = people
+        self.animals = animals
         self.remote = remote
+    }
+
+    private var namedAnimals: [NamedPerson] {
+        (animals?.content.animals ?? []).map { NamedPerson(name: $0.name, photoIDs: $0.photoIDs) }
     }
 
     // MARK: - Work
@@ -82,14 +89,14 @@ final class PhotoSearcher {
         let collections: Int
         let analysis: Int
         let places: Int
-        /// Number of photos by name.
+        /// Number of photos by name, animals included.
         let people: [String: Int]
     }
 
     var content: Content {
         Content(
             collections: collections.version, analysis: analysis.version, places: places.places.count,
-            people: Dictionary(namedPeople.map { ($0.name, $0.photoIDs.count) }, uniquingKeysWith: +))
+            people: Dictionary((namedPeople + namedAnimals).map { ($0.name, $0.photoIDs.count) }, uniquingKeysWith: +))
     }
 
     /// To call when the search opens. Nothing is analyzed for someone who never searches.
@@ -152,12 +159,13 @@ final class PhotoSearcher {
     }
 
     func rebuild() async {
+        await animals?.refresh()
         var albums = [Album(name: "Favoris", positions: collections.favorites)]
         albums += collections.albums.map { Album(name: $0.name, positions: $0.positions) }
         albums += collections.phoneAlbums.map { Album(name: $0.name, positions: $0.positions) }
         index = await Self.makeIndex(
             collections.index, version: collections.version, findings: analysis.findings, places: places.places,
-            albums: albums, people: namedPeople)
+            albums: albums, people: namedPeople + namedAnimals)
         version += 1
     }
 

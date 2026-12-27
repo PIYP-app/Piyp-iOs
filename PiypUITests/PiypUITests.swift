@@ -74,6 +74,17 @@ final class PiypUITests: XCTestCase {
         capture("23-mot-inconnu")
     }
 
+    /// The sample photos hold no animal, so this only goes as far as saying so.
+    func testLooksForAnimals() {
+        app.tabBars.buttons["Collections"].tap()
+        let link = app.buttons["Animaux"]
+        scroll(to: link)
+        link.tap()
+        XCTAssertTrue(app.navigationBars["Animaux"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Aucun animal"].waitForExistence(timeout: 180))
+        capture("24-animaux")
+    }
+
     /// iOS may hide the title, which gives their number, while the person types.
     private func waitForPhotos(_ count: Int) async throws {
         let photos = app.cells.matching(identifier: "photo")
@@ -171,7 +182,12 @@ final class PiypUITests: XCTestCase {
         folder.tap()
         XCTAssertTrue(app.navigationBars["Private"].waitForExistence(timeout: 15))
         capture("8-photos-en-ligne")
-        app.cells.buttons["Photos"].tap()
+        // On a slow simulator, iOS may only offer to save the password now, on top of the list.
+        let photos = app.cells.buttons["Photos"], refusal = app.buttons["Not Now"]
+        for _ in 0..<30 where !photos.isHittable {
+            if refusal.exists, refusal.isHittable { refusal.tap() } else { RunLoop.current.run(until: .now + 1) }
+        }
+        photos.tap()
         app.navigationBars["Photos"].buttons["Choisir"].tap()
         let form = app.navigationBars["Dossier de travail"]
         XCTAssertTrue(form.waitForExistence(timeout: 15))

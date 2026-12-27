@@ -24,6 +24,8 @@ The app is written in Swift and has no external dependency. It follows the
 - **Places**: photos with a location, on a map.
 - **People** (iOS 27), in *Collections*: the photos of the server by person, from their thumbnails. You can name people and merge
   those that iOS took for two. Faces and names stay on the iPhone, so reinstalling the app starts again.
+- **Animals**, in *Collections*: photos of cats and dogs. Name yours on a few of them, and Piyp suggests the ones that
+  look alike. You confirm. iOS recognises no other animal, and names stay on the iPhone.
 - **With or without the photos of the iPhone**: the app works with the storage alone. It only asks for
   access to the photo library when you tap *Afficher les photos de cet iPhone*.
 - **Backup**: sends the originals (including RAW files, the video of Live Photos and the edited version) to
@@ -160,6 +162,16 @@ The list, `Piyp/Places/cities.tsv`, comes from [GeoNames](https://www.geonames.o
 [i18n-cities](https://www.npmjs.com/package/i18n-cities), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 `Scripts/make-cities.mjs` turned it into a smaller format, with French names.
 
+## How animals get their name
+
+The analysis used by the search also looks for cats and dogs (`RecognizeAnimalsRequest`), and keeps a feature print
+of each one. iOS can group people by face, but not animals. So Piyp compares the prints: an animal without a name is
+suggested for the one whose three closest confirmed pictures look the most like it, once what all cats (or dogs) have
+in common is left out. Nothing gets a name without
+your answer, and a refusal is remembered. Two animals of the same breed and colour will be mixed up in the suggestions.
+
+Names are in `Animals/names.json`, on the iPhone only.
+
 ## Code
 
 | Folder | Role |
@@ -170,6 +182,7 @@ The list, `Piyp/Places/cities.tsv`, comes from [GeoNames](https://www.geonames.o
 | `Piyp/Analysis` | The single pass that looks at every photo |
 | `Piyp/Search` | Search by words |
 | `Piyp/Remote` | Photos of the server: thumbnails, originals, streamed videos |
+| `Piyp/Animals` | Cats and dogs, and their names |
 | `Piyp/People` | People, and a trial that compares thumbnails with originals |
 | `Piyp/Backup` | Export of the originals, backup engine, background tasks, connection |
 

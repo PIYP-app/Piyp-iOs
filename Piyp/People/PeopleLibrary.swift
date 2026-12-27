@@ -207,7 +207,7 @@ final class PeopleLibrary {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
         else { return nil }
-        return image.face(at: bounds).map { UIImage(cgImage: $0) }
+        return image.square(around: bounds).map { UIImage(cgImage: $0) }
     }
 }
 #endif
